@@ -193,7 +193,11 @@ class ModOverlayDevice : public rex::filesystem::Device {
         }
       }
 
-      // 2. assets/data/pak/mods/<nombre>.pak.xen|.pab.xen (estilo GHWT:DE)
+      // 2. assets/data/pak/mods/<nombre>.pak.xen|.pab.xen (estilo GHWT:DE y carpetas filtradas). Solo paks:
+      //    se busca por el nombre del archivo, sin carpeta, y con cualquier otro tipo un archivo suelto de
+      //    esas carpetas (README.txt, un PER_BODY.skin.xen de un personaje...) taparia al del juego. Los
+      //    personajes, escenarios y canciones de esas carpetas los convierte tools/universal_mod_converter.py
+      //    en mods de re-wor/mods.
       auto ends_with = [](std::string_view s, std::string_view suf) {
         if (s.size() < suf.size()) return false;
         for (size_t i = 0; i < suf.size(); i++) {
@@ -203,8 +207,19 @@ class ModOverlayDevice : public rex::filesystem::Device {
       };
       if (pak_mods_device_ && (ends_with(filename, ".pak.xen") || ends_with(filename, ".pab.xen"))) {
         if (auto* entry = pak_mods_device_->ResolvePath(filename)) {
-          re_wor::core::log_trace_message("[ModVFS] PAK mod override: " + std::string(path) + " -> " + entry->absolute_path());
-          return entry;
+          if (!(entry->attributes() & rex::system::X_FILE_ATTRIBUTE_DIRECTORY)) {
+            re_wor::core::log_trace_message("[ModVFS] PAK mod override: " + std::string(path) + " -> " + entry->absolute_path());
+            return entry;
+          }
+        }
+        for (const char* sub : {"characters", "song", "venues"}) {
+          std::string sub_path = std::string(sub) + "/" + std::string(filename);
+          if (auto* entry = pak_mods_device_->ResolvePath(sub_path)) {
+            if (!(entry->attributes() & rex::system::X_FILE_ATTRIBUTE_DIRECTORY)) {
+              re_wor::core::log_trace_message("[ModVFS] PAK mod override (" + std::string(sub) + "): " + std::string(path) + " -> " + entry->absolute_path());
+              return entry;
+            }
+          }
         }
       }
     }

@@ -17,7 +17,9 @@ import struct
 from dataclasses import dataclass, field
 
 KIND = {0x00: "empty", 0x01: "int", 0x02: "float", 0x03: "string", 0x04: "wstring",
-        0x0A: "struct", 0x0C: "array", 0x0D: "qbkey", 0x1A: "qbkey_s", 0x1B: "qbkey_p", 0x1C: "qskey", 0x07: "k07"}
+        0x0A: "struct", 0x0C: "array", 0x0D: "qbkey", 0x1A: "qbkey_s", 0x1B: "qbkey_p", 0x1C: "qskey", 0x07: "k07",
+        0x05: "pair", 0x06: "vector"}
+VEC_LEN = {"pair": 2, "vector": 3}   # (x, y) / (x, y, z): bloque [0x00010000, floats...] apuntado por el valor
 CODE = {v: k for k, v in KIND.items()}
 
 
@@ -89,6 +91,15 @@ class QbFile:
                 val, end = self._array(d, dptr)
             elif kind == "struct":
                 val, end = self._struct(d, dptr)
+            elif kind == "string":
+                val = _cstr(d, dptr)
+                end = (dptr + len(val) + 1 + 3) & ~3
+            elif kind == "wstring":
+                val = _wstr(d, dptr)
+                end = (dptr + len(val) + 2 + 3) & ~3
+            elif kind in VEC_LEN:
+                val = struct.unpack_from(f">{VEC_LEN[kind]}f", d, dptr + 4)
+                end = dptr + 4 + 4 * VEC_LEN[kind]
             else:
                 val, end = dptr, off + 20  # escalar en linea
                 if kind == "k07":
@@ -97,6 +108,8 @@ class QbFile:
                     while nxt + 20 <= len(d) and not (
                             (_u32(d, nxt) & 0xFFFF00FF) == 0x00200000 and _u32(d, nxt + 8) == fkey):
                         nxt += 4
+                    if nxt + 20 > len(d):
+                        nxt = len(d)        # ultimo item: llega hasta el final del archivo
                     val = d[dptr:nxt]
                     end = nxt
             self.items.append(QbItem(kind, name, val))
@@ -127,6 +140,9 @@ class QbFile:
             elif elem == "wstring":
                 v = _wstr(d, p)
                 e = (p + len(v) + 2 + 3) & ~3
+            elif elem in VEC_LEN:
+                v = struct.unpack_from(f">{VEC_LEN[elem]}f", d, p + 4)
+                e = p + 4 + 4 * VEC_LEN[elem]
             else:
                 v, e = p, end  # tipo no soportado (vector, etc.): se guarda el puntero (solo lectura)
             vals.append(v)
@@ -151,6 +167,9 @@ class QbFile:
             elif kind == "wstring":
                 v = _wstr(d, val)
                 e = (val + len(v) + 2 + 3) & ~3
+            elif kind in VEC_LEN:
+                v = struct.unpack_from(f">{VEC_LEN[kind]}f", d, val + 4)
+                e = val + 4 + 4 * VEC_LEN[kind]
             else:
                 v, e = val, p + 16
             end = max(end, e)
@@ -173,6 +192,17 @@ class QbFile:
             elif it.kind == "k07":
                 dptr = len(out)
                 out += it.value
+            elif it.kind == "string":
+                dptr = len(out)
+                out += it.value + b"\0"
+                out += b"\0" * ((-len(out)) % 4)
+            elif it.kind == "wstring":
+                dptr = len(out)
+                out += it.value + b"\0\0"
+                out += b"\0" * ((-len(out)) % 4)
+            elif it.kind in VEC_LEN:
+                dptr = len(out)
+                out += struct.pack(f">I{VEC_LEN[it.kind]}f", 0x00010000, *it.value)
             else:
                 dptr = it.value
             struct.pack_into(">IIIII", out, pos, 0x00200000 | (CODE[it.kind] << 8), it.name,
@@ -217,6 +247,8 @@ class QbFile:
             elif a.elem == "wstring":
                 out += v + b"\0\0"
                 out += b"\0" * ((-len(out)) % 4)
+            elif a.elem in VEC_LEN:
+                out += struct.pack(f">I{VEC_LEN[a.elem]}f", 0x00010000, *v)
 
     def _w_struct(self, out: bytearray, s: QbStruct) -> None:
         o = len(out)
@@ -229,7 +261,7 @@ class QbFile:
             else:
                 struct.pack_into(">I", out, prev + 12, p)
             out += b"\0" * 16
-            if m.kind in ("struct", "array", "string", "wstring"):
+            if m.kind in ("struct", "array", "string", "wstring") or m.kind in VEC_LEN:
                 val = len(out)
                 if m.kind == "struct":
                     self._w_struct(out, m.value)
@@ -238,6 +270,8 @@ class QbFile:
                 elif m.kind == "string":
                     out += m.value + b"\0"
                     out += b"\0" * ((-len(out)) % 4)
+                elif m.kind in VEC_LEN:
+                    out += struct.pack(f">I{VEC_LEN[m.kind]}f", 0x00010000, *m.value)
                 else:
                     out += m.value + b"\0\0"
                     out += b"\0" * ((-len(out)) % 4)

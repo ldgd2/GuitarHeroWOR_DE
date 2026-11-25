@@ -186,8 +186,8 @@ def emit_value(out: bytearray, t, line):
     elif kind == 'path':   # ruta de un recurso (c:/gh6_burn/...): su clave, como un nombre
         out += b'' + struct.pack('<I', qbkey(text))
     elif kind == 'name':
-        if text in WORDS:
-            out.append(WORDS[text])
+        if text.lower() in WORDS:      # not / NOT / Not: palabra del lenguaje (antes NOT salia como un nombre)
+            out.append(WORDS[text.lower()])
         else:
             out += b'\x16' + struct.pack('<I', qbkey(text))
     elif kind == 'op':

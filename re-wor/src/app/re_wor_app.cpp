@@ -258,6 +258,14 @@ void ReWorApp::OnPostSetup() {
   re_wor::nativegfx::HybridPipeline::Instance().SetGuestMemoryBase(base);
   re_wor::nativegfx::FullPipeline::Instance().SetGuestMemoryBase(base);
 
+#ifdef _WIN32
+  if (base) {
+    VirtualAlloc(base, 0x10000, MEM_COMMIT, PAGE_READWRITE);
+    std::memset(base, 0, 0x10000);
+    TRACE("[ReWorApp::OnPostSetup] Pagina cero del guest mapeada como zona segura RW (0x0 - 0x10000)");
+  }
+#endif
+
   // Rellenar entradas nulas en la tabla de despacho
   re_wor::hooks::init::fill_dispatch_table(base);
 
@@ -267,12 +275,19 @@ void ReWorApp::OnPostSetup() {
   // Inicializar cargador VFS 5-tier y expansión de memoria a 4GB
   re_wor::mods::ModLoaderConfig mod_cfg;
   auto base_dir = re_wor::core::get_base_directory();
+  auto assets_dir = re_wor::core::get_assets_directory();
   mod_cfg.baked_data_path = base_dir / "mods" / "baked" / "data";
   mod_cfg.raw_data_path = base_dir / "mods" / "raw" / "data";
   mod_cfg.song_mods_path = base_dir / "mods" / "song";
+  mod_cfg.characters_mods_path = base_dir / "mods" / "characters";
+  mod_cfg.venues_mods_path = base_dir / "mods" / "venues";
   mod_cfg.base_mods_path = base_dir / "mods";
-  mod_cfg.assets_data_path = re_wor::core::get_assets_directory() / "data";
-  mod_cfg.assets_path = re_wor::core::get_assets_directory();
+  mod_cfg.pak_mods_path = assets_dir / "data" / "pak" / "mods";
+  mod_cfg.pak_mods_characters_path = assets_dir / "data" / "pak" / "mods" / "characters";
+  mod_cfg.pak_mods_song_path = assets_dir / "data" / "pak" / "mods" / "song";
+  mod_cfg.pak_mods_venues_path = assets_dir / "data" / "pak" / "mods" / "venues";
+  mod_cfg.assets_data_path = assets_dir / "data";
+  mod_cfg.assets_path = assets_dir;
 
   re_wor::mods::InitializeVFSModLoader(runtime(), mod_cfg);
 

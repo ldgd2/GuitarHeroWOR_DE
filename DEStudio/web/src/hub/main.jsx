@@ -6,6 +6,7 @@ import '../css/base.css';
 import './hub.css';
 import { Icon } from '../ui/icons.jsx';
 import { api, editorUrl, listProjects, openFromDisk, saveCopyToDisk } from '../studio/files.js';
+import { CreateCustomSongModal } from './CreateCustomSongModal.jsx';
 
 const MODES = [['2d', '2D', 'screen', 'Pantallas planas con imagenes, SVG, textos, formas y botones que llevan a otras pantallas.'],
   ['25d', '2.5D', 'film', 'Capas a distintas profundidades y una camara que se mueve: paralaje.'],
@@ -32,6 +33,7 @@ function Hub() {
   const [q, setQ] = useState('');
   const [filter, setFilter] = useState('all');
   const [confirmDel, setConfirmDel] = useState(null);
+  const [showCustomModal, setShowCustomModal] = useState(false);
   const [msg, setMsg] = useState(null);
   const toast = (text, kind = 'ok') => { setMsg({ text, kind }); clearTimeout(toast.h); toast.h = setTimeout(() => setMsg(null), 6000); };
   const refresh = () => listProjects().then(r => { setLib(r.files); setFolder(r.folder); }).catch(e => toast(e.message, 'err'));
@@ -63,14 +65,20 @@ function Hub() {
           <h2>Crear</h2>
           <div className="hub-cards">
             <article className="hub-card">
-              <div className="hub-cardhead"><Icon n="music" s={26} /><div><h3>Cancion personalizada</h3>
-                <p>Escena de una cancion de un mod: banda, camaras, tomas, luces, efectos, captura del movil. Se compila al PAK de la cancion.</p></div></div>
-              <div className="hub-cardrow">
-                <select value={song} onChange={e => setSong(e.target.value)} disabled={!songs.length}>
-                  {!songs.length && <option>No hay canciones de mods</option>}
-                  {songs.map(s => <option key={s.id} value={s.id}>{s.name}  ({s.mod})</option>)}
-                </select>
-                <a className={'hub-btn primary' + (song ? '' : ' off')} href={song ? `cancion.html?song=${encodeURIComponent(song)}` : undefined}><Icon n="edit" />Abrir</a>
+              <div className="hub-cardhead"><Icon n="music" s={26} /><div><h3>Canción personalizada</h3>
+                <p>Crea un nuevo proyecto con metadatos y chart desde pistas de audio, o edita la puesta en escena (banda, cámaras, luces) de una canción existente.</p></div></div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 'auto' }}>
+                <button className="hub-btn primary" onClick={() => setShowCustomModal(true)} style={{ alignSelf: 'flex-start', padding: '8px 16px', fontSize: 13.5 }}>
+                  <Icon n="plus" s={18} /><b>Custom Song (Crear Proyecto)</b>
+                </button>
+                <div className="hub-cardrow" style={{ paddingTop: 8, borderTop: '1px solid var(--line)' }}>
+                  <span style={{ fontSize: 12, color: 'var(--muted)', alignSelf: 'center', whiteSpace: 'nowrap' }}>Abrir mod:</span>
+                  <select value={song} onChange={e => setSong(e.target.value)} disabled={!songs.length}>
+                    {!songs.length && <option>No hay canciones de mods</option>}
+                    {songs.map(s => <option key={s.id} value={s.id}>{(s.title || s.name) + (s.artist ? ' - ' + s.artist : '')}  ({s.mod})</option>)}
+                  </select>
+                  <a className={'hub-btn' + (song ? '' : ' off')} href={song ? `cancion.html?song=${encodeURIComponent(song)}` : undefined}><Icon n="edit" />Abrir</a>
+                </div>
               </div>
             </article>
             <article className="hub-card">
@@ -120,6 +128,7 @@ function Hub() {
           {folder && <div className="hub-muted hub-folder">Biblioteca: <code>{folder}</code>  (un archivo .desp por proyecto, con todo dentro)</div>}
         </section>
       </main>
+      {showCustomModal && <CreateCustomSongModal onClose={() => setShowCustomModal(false)} />}
       {msg && <div className={'hub-toast ' + msg.kind}><Icon n={msg.kind === 'err' ? 'alert' : 'check'} />{msg.text}</div>}
     </div>
   );

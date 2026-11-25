@@ -148,6 +148,16 @@ static LONG WINAPI VectoredCrashHandler(EXCEPTION_POINTERS* ep) {
     TRACE("[VEH] Access Violation at RIP=0x" << std::hex << ep->ContextRecord->Rip
           << " (" << name << " + 0x" << displacement << ") target=0x" << target);
     if (g_crash_note) TRACE("[VEH] " << g_crash_note());
+
+    // Si el acceso fue a la pagina cero del guest (offset 0..0x10000 desde la base 0x100000000)
+    if (target >= 0x100000000ull && target < 0x100010000ull) {
+      void* page = reinterpret_cast<void*>(target & ~0xFFFull);
+      if (VirtualAlloc(page, 0x1000, MEM_COMMIT, PAGE_READWRITE)) {
+        std::memset(page, 0, 0x1000);
+        TRACE("[VEH] Pagina cero guest mapeada dinamicamente en " << page << ", reanudando ejecucion");
+        return EXCEPTION_CONTINUE_EXECUTION;
+      }
+    }
   }
   return EXCEPTION_CONTINUE_SEARCH;
 }

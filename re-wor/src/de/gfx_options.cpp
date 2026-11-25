@@ -53,7 +53,11 @@ void ApplyDisplayOptions(const GraphicsConfig& g) {
   // otros) cuenta VBlanks como 1/60 s: con un VBlank mas rapido el juego entero iba acelerado. Los FPS
   // altos salen de quitar los candados del motor y del limitador de re-wor (FrameCapHz), no del VBlank.
   Set("video_mode_refresh_rate", "60");
+#if defined(REX_HAS_FIDELITYFX_SDK)
   const std::string up = (g.upscale == "cas" || g.upscale == "fsr") ? g.upscale : "bilinear";
+#else
+  const std::string up = "bilinear";
+#endif
   Set("present_effect", up);
   Set("present_cas_additional_sharpness", std::to_string(std::clamp(g.sharpness, 0.f, 1.f)));
   // FSR: la nitidez se expresa como "reduccion" en pasos (0 = maxima, 2 = minima)
@@ -71,7 +75,7 @@ void ApplyDisplayOptions(const GraphicsConfig& g) {
   // Optimizaciones de renderizado y estabilidad en DirectX 12:
   Set("render_target_path_d3d12", g.render_target_path.empty() ? "rtv" : g.render_target_path);
   Set("async_shader_compilation", g.async_pipeline_compile ? "true" : "false");
-  Set("use_fuzzy_alpha_epsilon", "true");
+  Set("use_fuzzy_alpha_epsilon", "false");
   Set("d3d12_submit_on_primary_buffer_end", "true");
 
   ApplyLiveDisplayOptions(g);
@@ -337,6 +341,7 @@ std::string Var(int i) { return "re_gfx_v" + std::to_string(i); }
 // (el escenario crea el publico al cargar, despues de que el nivel ya estuviera puesto).
 namespace {
 void SyncLanguage(uint8_t* base);
+void SyncBandLineup(uint8_t* base);
 void SyncCrowd(uint8_t* base, int level) {
   static int s_tick = 0;
   int cur = -1;
@@ -474,10 +479,74 @@ void SyncGameMenu(uint8_t* base) {
   SyncCrowd(base, cur.crowd);
   SyncParticles(base, cur.particles);
   SyncLanguage(base);
+  SyncBandLineup(base);
 }
 
 // Language (menu de opciones del juego): re_lang <-> [game] language. Se aplica al reiniciar (language.cpp).
 namespace {
+void SyncBandLineup(uint8_t* base) {
+  static int boot_done = 0;
+  static int last_voc = -1, last_drm = -1, last_bas = -1, last_gui = -1;
+
+  if (!boot_done) {
+    std::string v_name, d_name, b_name, g_name;
+    {
+      std::lock_guard lock(Mutex());
+      v_name = Get().band.vocalist;
+      d_name = Get().band.drummer;
+      b_name = Get().band.bassist;
+      g_name = Get().band.guitarist;
+    }
+    int v_idx = RockerIndexFromName(v_name);
+    int d_idx = RockerIndexFromName(d_name);
+    int b_idx = RockerIndexFromName(b_name);
+    int g_idx = RockerIndexFromName(g_name);
+
+    qb_bridge::WriteIntGlobal("re_band_voc_idx", base, v_idx);
+    qb_bridge::WriteIntGlobal("re_band_drum_idx", base, d_idx);
+    qb_bridge::WriteIntGlobal("re_band_bass_idx", base, b_idx);
+    qb_bridge::WriteIntGlobal("re_band_guit_idx", base, g_idx);
+
+    last_voc = v_idx;
+    last_drm = d_idx;
+    last_bas = b_idx;
+    last_gui = g_idx;
+    boot_done = 1;
+    return;
+  }
+
+  int voc = last_voc, drm = last_drm, bas = last_bas, gui = last_gui;
+  if (!qb_bridge::ReadIntGlobal("re_band_voc_idx", base, &voc)) return;
+  if (!qb_bridge::ReadIntGlobal("re_band_drum_idx", base, &drm)) return;
+  if (!qb_bridge::ReadIntGlobal("re_band_bass_idx", base, &bas)) return;
+  if (!qb_bridge::ReadIntGlobal("re_band_guit_idx", base, &gui)) return;
+
+  if (voc != last_voc || drm != last_drm || bas != last_bas || gui != last_gui) {
+    last_voc = voc;
+    last_drm = drm;
+    last_bas = bas;
+    last_gui = gui;
+
+    uint32_t kvoc = 0, kdrm = 0, kbas = 0, kgui = 0;
+    qb_bridge::ReadNameGlobal("re_band_vocalist", base, &kvoc);
+    qb_bridge::ReadNameGlobal("re_band_drummer", base, &kdrm);
+    qb_bridge::ReadNameGlobal("re_band_bassist", base, &kbas);
+    qb_bridge::ReadNameGlobal("re_band_guitarist", base, &kgui);
+
+    {
+      std::lock_guard lock(Mutex());
+      if (kvoc) Get().band.vocalist = RockerNameFromKey(kvoc);
+      if (kdrm) Get().band.drummer = RockerNameFromKey(kdrm);
+      if (kbas) Get().band.bassist = RockerNameFromKey(kbas);
+      if (kgui) Get().band.guitarist = RockerNameFromKey(kgui);
+    }
+    Save();
+    TRACE("[Banda] Alineacion actualizada en juego y guardada en .toml: Voc="
+          << Get().band.vocalist << " Drum=" << Get().band.drummer
+          << " Bass=" << Get().band.bassist << " Guit=" << Get().band.guitarist);
+  }
+}
+
 const char* const kLangCodes[] = {"en", "es", "fr", "de", "it"};
 int LangIndex(const std::string& code) {
   for (int i = 0; i < 5; ++i)

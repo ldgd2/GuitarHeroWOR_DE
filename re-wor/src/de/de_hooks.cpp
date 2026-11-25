@@ -428,9 +428,11 @@ extern "C" REX_FUNC(sub_8242ABE8) {
   }
 
   REX_STORE_U8(sync_obj + 28, 0);
+  ctx.r11.s64 = 0;
 
-  ctx.r1.u32 = orig_r1;
+  ctx.r1.s64 = orig_r1;
   ctx.lr = orig_lr;
+  ctx.r12.u64 = orig_lr;
   ctx.r31.u64 = orig_r31;
 }
 

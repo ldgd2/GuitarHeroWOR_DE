@@ -21,9 +21,13 @@ if not exist "%GAME_EXE%" (
 echo ========================================================
 echo  Iniciando Guitar Hero: Warriors of Rock (re-wor)
 echo  Ruta de assets: %ASSETS_DIR%
-echo  Mods activos:
-echo    - mods\
-echo    - assets\data\pak\mods\
+echo  Mods activos (Filtros PAK/MODS):
+echo    - characters\ (Skins y personajes)
+echo    - song\       (Canciones y musica)
+echo    - venues\     (Escenarios)
+echo ========================================================
+echo [ModLoader] Verificando e importando mods automaticamente...
+python "%~dp0tools\universal_mod_converter.py" --auto
 echo ========================================================
 echo [Consola] Monitoreando logs paso a paso en tiempo real...
 echo ========================================================

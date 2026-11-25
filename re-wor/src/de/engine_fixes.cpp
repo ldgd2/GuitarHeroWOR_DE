@@ -60,17 +60,33 @@ extern "C" REX_FUNC(sub_821AE590) {
   std::longjmp(*t_song_file_escape, 1);
 }
 
-extern "C" void __imp__sub_821AF560(PPCContext& __restrict ctx, uint8_t* base);
-extern "C" REX_FUNC(sub_821AF560) {   // SongFileManager
+namespace {
+// Ejecuta una CFunc que busca secciones de la cancion; si falta alguna, la peticion se cancela (devuelve 1).
+template <void (*Fn)(PPCContext&, uint8_t*)>
+void GuardedSongLookup(PPCContext& __restrict ctx, uint8_t* base) {
   const PPCContext saved = ctx;
   std::jmp_buf escape;
   std::jmp_buf* const prev = t_song_file_escape;
   t_song_file_escape = &escape;
   if (setjmp(escape) == 0) {
-    __imp__sub_821AF560(ctx, base);
+    Fn(ctx, base);
   } else {
     ctx = saved;        // registros y pila del juego como antes de la peticion
     ctx.r3.u64 = 1;     // el script sigue; simplemente no recibe esa seccion
   }
   t_song_file_escape = prev;
+}
+}  // namespace
+
+extern "C" void __imp__sub_821AF560(PPCContext& __restrict ctx, uint8_t* base);
+extern "C" REX_FUNC(sub_821AF560) {   // SongFileManager
+  GuardedSongLookup<__imp__sub_821AF560>(ctx, base);
+}
+
+// Otra CFunc que llega a la misma tabla (sub_8215F450 -> sub_8215E740 -> sub_82165AD0 -> sub_8215DEF0 ->
+// sub_821AE590): con canciones custom de GHWT cerraba el juego al empezar a tocar (visto en z_military con
+// wt_livingonaprayer, justo despues de que SongFileManager ignorara la seccion 0xc7ef6a6d).
+extern "C" void __imp__sub_8215F450(PPCContext& __restrict ctx, uint8_t* base);
+extern "C" REX_FUNC(sub_8215F450) {
+  GuardedSongLookup<__imp__sub_8215F450>(ctx, base);
 }

@@ -188,8 +188,8 @@ void DePanelDialog::OnDraw(ImGuiIO& io) {
   ImGui::Separator();
 
   if (ImGui::BeginTabBar("de_tabs")) {
-    ImGuiTabItemFlags tab_flags[6] = {};
-    if (selected_tab_ >= 0 && selected_tab_ < 6) {
+    ImGuiTabItemFlags tab_flags[7] = {};
+    if (selected_tab_ >= 0 && selected_tab_ < 7) {
       tab_flags[selected_tab_] = ImGuiTabItemFlags_SetSelected;
       selected_tab_ = -1;
     }
@@ -200,6 +200,10 @@ void DePanelDialog::OnDraw(ImGuiIO& io) {
     }
     if (ImGui::BeginTabItem("Graficos", nullptr, tab_flags[5])) {
       DrawGraphicsTab();
+      ImGui::EndTabItem();
+    }
+    if (ImGui::BeginTabItem("Banda", nullptr, tab_flags[6])) {
+      DrawBandTab();
       ImGui::EndTabItem();
     }
     if (ImGui::BeginTabItem("Mods", nullptr, tab_flags[1])) {
@@ -782,6 +786,152 @@ void RestartTag(bool pending) {
   else ImGui::TextDisabled("al reiniciar");
 }
 }  // namespace
+
+// -----------------------------------------------------------------------------
+// Banda: Personalizacion de integrantes (Cantante, Baterista, Bajista, Guitarrista)
+// -----------------------------------------------------------------------------
+void DePanelDialog::DrawBandTab() {
+  Section("Alineacion de Integrantes de la Banda");
+  ImGui::TextWrapped("Configura que personajes interpretaran cada rol musical durante el juego (canciones normales, duelo y partidas de banda).");
+  ImGui::TextDisabled("Compatible con personajes clasicos de Warriors of Rock y modelos/talentos custom (GHWT:DE, etc.)");
+  ImGui::Spacing();
+
+  auto& cfg = Get();
+  static char custom_voc[128] = "";
+  static char custom_drum[128] = "";
+  static char custom_bass[128] = "";
+  static char custom_guit[128] = "";
+  static bool inited = false;
+  if (!inited) {
+    std::strncpy(custom_voc, cfg.band.vocalist.c_str(), sizeof(custom_voc) - 1);
+    std::strncpy(custom_drum, cfg.band.drummer.c_str(), sizeof(custom_drum) - 1);
+    std::strncpy(custom_bass, cfg.band.bassist.c_str(), sizeof(custom_bass) - 1);
+    std::strncpy(custom_guit, cfg.band.guitarist.c_str(), sizeof(custom_guit) - 1);
+    inited = true;
+  }
+
+  struct CharOpt {
+    const char* id;
+    const char* label;
+  };
+  static const CharOpt kCharOptions[] = {
+      // WoR Rockers Originales
+      {"GH_Rocker_Johnny", "Johnny Napalm (WoR)"},
+      {"GH_Rocker_Axel", "Axel Steel (WoR)"},
+      {"GH_Rocker_Judy", "Judy Nails (WoR)"},
+      {"GH_Rocker_Lars", "Lars Umlaut (WoR)"},
+      {"GH_Rocker_Casey", "Casey Lynch (WoR)"},
+      {"GH_Rocker_Austin", "Austin Tejas (WoR)"},
+      {"GH_Rocker_Midori", "Midori (WoR)"},
+      {"GH_Rocker_Pandora", "Pandora (WoR)"},
+      {"GH_Rocker_Echo", "Echo Tesla (WoR)"},
+      {"GH_Rocker_Demigod", "Demigod of Rock (WoR)"},
+      // WoR Warriors
+      {"GH_Rocker_Warrior_Johnny", "Warrior Johnny (WoR)"},
+      {"GH_Rocker_Warrior_Axel", "Warrior Axel (WoR)"},
+      {"GH_Rocker_Warrior_Judy", "Warrior Judy (WoR)"},
+      {"GH_Rocker_Warrior_Lars", "Warrior Lars (WoR)"},
+      {"GH_Rocker_Warrior_Casey", "Warrior Casey (WoR)"},
+      {"GH_Rocker_Warrior_Austin", "Warrior Austin (WoR)"},
+      {"GH_Rocker_Warrior_Midori", "Warrior Midori (WoR)"},
+      {"GH_Rocker_Warrior_Pandora", "Warrior Pandora (WoR)"},
+      {"GH_Rocker_Warrior_Echo", "Warrior Echo (WoR)"},
+      // Customs y Talentos (GHWT:DE / Mods)
+      {"GH_Talent_hayleywilliams", "Hayley Williams (Paramore)"},
+      {"GH_Talent_travisbarker", "Travis Barker (Blink-182)"},
+      {"GH_Talent_sting", "Sting (The Police)"},
+      {"GH_Talent_jimi", "Jimi Hendrix"},
+      {"GH_Talent_ozzy", "Ozzy Osbourne"},
+      {"GH_Talent_billy", "Billy Corgan (Smashing Pumpkins)"},
+      {"GH_Talent_zakkwylde", "Zakk Wylde"},
+      {"GH_Talent_tednugent", "Ted Nugent"},
+      {"GH_Talent_gerard_way", "Gerard Way (My Chemical Romance)"},
+      {"GH_Talent_murdoc", "Murdoc Niccals (Gorillaz)"},
+      {"GH_Talent_c_2_d", "2D (Gorillaz)"},
+      {"GH_Talent_russellfortnite", "Russell (Gorillaz)"},
+      {"GH_Talent_skeleton", "Skeleton (Esqueleto)"},
+      {"GH_Talent_rockbot", "Rockbot (Robot)"},
+  };
+  constexpr int kCharOptCount = static_cast<int>(sizeof(kCharOptions) / sizeof(kCharOptions[0]));
+
+  auto DrawSelector = [&](const char* title, const char* role_name, char* buffer, size_t buf_size) {
+    ImGui::PushID(role_name);
+    ImGui::TextColored(kAccent, "%s", title);
+
+    int cur_idx = -1;
+    for (int i = 0; i < kCharOptCount; ++i) {
+      if (std::strcmp(buffer, kCharOptions[i].id) == 0) {
+        cur_idx = i;
+        break;
+      }
+    }
+
+    const char* combo_preview = (cur_idx >= 0) ? kCharOptions[cur_idx].label : (buffer[0] ? buffer : "[Personalizado / Ninguno]");
+    ImGui::SetNextItemWidth(300);
+    if (ImGui::BeginCombo("##combo", combo_preview)) {
+      for (int i = 0; i < kCharOptCount; ++i) {
+        bool is_sel = (cur_idx == i);
+        if (ImGui::Selectable(kCharOptions[i].label, is_sel)) {
+          std::strncpy(buffer, kCharOptions[i].id, buf_size - 1);
+        }
+        if (is_sel) ImGui::SetItemDefaultFocus();
+      }
+      ImGui::EndCombo();
+    }
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(260);
+    ImGui::InputTextWithHint("##manual", "ID manual (ej. GH_Talent_...)", buffer, buf_size);
+    ImGui::PopID();
+    ImGui::Spacing();
+  };
+
+  DrawSelector("Cantante / Vocalista (Singer / Vocalist):", "vocalist", custom_voc, sizeof(custom_voc));
+  DrawSelector("Baterista (Drummer):", "drummer", custom_drum, sizeof(custom_drum));
+  DrawSelector("Bajista (Bassist):", "bassist", custom_bass, sizeof(custom_bass));
+  DrawSelector("Guitarrista (Guitarist):", "guitarist", custom_guit, sizeof(custom_guit));
+
+  ImGui::Spacing();
+  ImGui::Separator();
+  ImGui::Spacing();
+
+  static std::string band_msg;
+  static bool band_msg_ok = true;
+
+  if (ImGui::Button("Guardar y Aplicar Banda en el Juego", ImVec2(290, 32))) {
+    cfg.band.vocalist = custom_voc;
+    cfg.band.drummer = custom_drum;
+    cfg.band.bassist = custom_bass;
+    cfg.band.guitarist = custom_guit;
+    if (Save()) {
+      ApplyBandLineup(cfg.band);
+      band_msg = "Banda guardada en re_wor_de.toml y aplicada en el juego.";
+      band_msg_ok = true;
+    } else {
+      band_msg = "Error al guardar en re_wor_de.toml.";
+      band_msg_ok = false;
+    }
+  }
+  ImGui::SameLine();
+  if (ImGui::Button("Restablecer a Originales", ImVec2(190, 32))) {
+    std::strncpy(custom_voc, "GH_Rocker_Echo", sizeof(custom_voc) - 1);
+    std::strncpy(custom_drum, "GH_Rocker_Axel", sizeof(custom_drum) - 1);
+    std::strncpy(custom_bass, "GH_Rocker_Judy", sizeof(custom_bass) - 1);
+    std::strncpy(custom_guit, "GH_Rocker_Johnny", sizeof(custom_guit) - 1);
+    cfg.band.vocalist = custom_voc;
+    cfg.band.drummer = custom_drum;
+    cfg.band.bassist = custom_bass;
+    cfg.band.guitarist = custom_guit;
+    Save();
+    ApplyBandLineup(cfg.band);
+    band_msg = "Restablecido a los integrantes originales de WoR.";
+    band_msg_ok = true;
+  }
+
+  if (!band_msg.empty()) {
+    ImGui::SameLine();
+    Chip(band_msg.c_str(), band_msg_ok ? kOk : kErr);
+  }
+}
 
 // -----------------------------------------------------------------------------
 // Dev: puente con el motor

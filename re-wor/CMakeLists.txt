@@ -76,6 +76,7 @@ set(REWOR_SOURCES
     src/de/devmap_probe.cpp
     src/de/d3d_tap.cpp
     src/de/framecap.cpp
+    src/de/generated_fixes.cpp
     src/de/mod_manager.cpp
     # Native Graphics Architecture (Fase 2: Device Map & State Extractor)
     src/nativegfx/state/texture_desc.cpp
@@ -221,7 +222,8 @@ endif()
 # registra al arrancar (Options > Graphics, etc.). Solo hace falta Python 3.
 find_package(Python3 COMPONENTS Interpreter QUIET)
 file(GLOB REWOR_QB_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/qb/*.q)
-if(Python3_Interpreter_FOUND AND REWOR_QB_SOURCES)
+file(GLOB REWOR_QB_PRECOMPILED CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/qb/*.qb.xen)
+if(Python3_Interpreter_FOUND AND (REWOR_QB_SOURCES OR REWOR_QB_PRECOMPILED))
     set(REWOR_QB_OUTPUTS "")
     foreach(src ${REWOR_QB_SOURCES})
         get_filename_component(stem ${src} NAME_WE)
@@ -230,6 +232,15 @@ if(Python3_Interpreter_FOUND AND REWOR_QB_SOURCES)
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/qbc.py ${src} ${out}
             DEPENDS ${src} ${CMAKE_CURRENT_SOURCE_DIR}/tools/qbc.py
             COMMENT "Compilando qb/${stem}.q")
+        list(APPEND REWOR_QB_OUTPUTS ${out})
+    endforeach()
+    foreach(pre ${REWOR_QB_PRECOMPILED})
+        get_filename_component(f ${pre} NAME)
+        set(out ${CMAKE_CURRENT_BINARY_DIR}/qb/${f})
+        add_custom_command(OUTPUT ${out}
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different ${pre} ${out}
+            DEPENDS ${pre}
+            COMMENT "Copiando qb/${f}")
         list(APPEND REWOR_QB_OUTPUTS ${out})
     endforeach()
     add_custom_target(re_wor_qb ALL DEPENDS ${REWOR_QB_OUTPUTS})

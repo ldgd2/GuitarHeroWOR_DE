@@ -1,5 +1,6 @@
 #include <algorithm>
 #include "de/de_config.hpp"
+#include "de/qb_bridge.hpp"
 
 #include "core/crash_handler.hpp"
 #include "core/path_resolver.hpp"
@@ -262,6 +263,13 @@ void Load() {
         c.game.language = "en";
       c.game.game_path = (*game)["game_path"].value_or(c.game.game_path);
     }
+    if (auto band = tbl["band"].as_table()) {
+      c.band.vocalist = NormalizeRockerName((*band)["vocalist"].value_or(c.band.vocalist));
+      c.band.drummer = NormalizeRockerName((*band)["drummer"].value_or(c.band.drummer));
+      c.band.bassist = NormalizeRockerName((*band)["bassist"].value_or(c.band.bassist));
+      c.band.guitarist = NormalizeRockerName((*band)["guitarist"].value_or(c.band.guitarist));
+      if (auto s = (*band)["singer"].value<std::string>()) c.band.vocalist = NormalizeRockerName(*s);
+    }
     if (auto perf = tbl["performance"].as_table()) {
       c.perf.trace_probes = (*perf)["trace_probes"].value_or(c.perf.trace_probes);
       c.perf.above_normal_priority =
@@ -421,12 +429,18 @@ bool Save() {
                       {"skip_intro", c.hotkeys.skip_intro},
                       {"debug_menu", c.hotkeys.debug_menu}};
 
+  toml::table band_tbl{{"vocalist", c.band.vocalist},
+                       {"drummer", c.band.drummer},
+                       {"bassist", c.band.bassist},
+                       {"guitarist", c.band.guitarist}};
+
   toml::table root;
   toml::table game_tbl{{"language", c.game.language}};
   if (!c.game.game_path.empty()) {
     game_tbl.insert("game_path", c.game.game_path);
   }
   root.insert("game", std::move(game_tbl));
+  root.insert("band", std::move(band_tbl));
   root.insert("performance", std::move(perf));
   root.insert("hotkeys", std::move(hotkeys));
   root.insert("input", std::move(input));
@@ -446,6 +460,69 @@ bool Save() {
       << "# mods: el orden es la prioridad (el primero gana si dos mods tienen el mismo archivo).\n\n";
   out << root << "\n";
   return true;
+}
+
+static const char* const kKnownRockerNames[] = {
+    "GH_Rocker_Echo", "GH_Rocker_Axel", "GH_Rocker_Judy", "GH_Rocker_Johnny",
+    "GH_Rocker_Casey", "GH_Rocker_Lars", "GH_Rocker_Clive", "GH_Rocker_Midori",
+    "GH_Rocker_Xavier", "GH_Rocker_Pandora", "GH_Rocker_Austin", "GH_Rocker_Eddie",
+    "GH_Talent_billy", "GH_Talent_c_2_d", "GH_Talent_gerardway", "GH_Talent_gerard_way",
+    "GH_Talent_ghostmesh", "GH_Talent_hayleywilliams", "GH_Talent_jimi", "GH_Talent_murdoc",
+    "GH_Talent_ozzy", "GH_Talent_rockbot", "GH_Talent_russellfortnite",
+    "GH_Talent_simon_ghost_riley", "GH_Talent_skeleton", "GH_Talent_sting",
+    "GH_Talent_tednugent", "GH_Talent_travisbarker", "GH_Talent_zakkwylde"
+};
+
+std::string NormalizeRockerName(const std::string& name) {
+  if (name.empty()) return name;
+  if (name.rfind("GH_Rocker_", 0) == 0 || name.rfind("GH_Talent_", 0) == 0) return name;
+  std::string clean = name;
+  for (char& c : clean) c = (c == '-' || c == ' ') ? '_' : static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+  for (const char* kname : kKnownRockerNames) {
+    std::string s(kname);
+    std::string base = s.substr(s.find_last_of('_') + 1);
+    std::string base_full = s.substr(s.find('_', 3) + 1);
+    std::string base_low = base;
+    std::string base_full_low = base_full;
+    for (char& c : base_low) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    for (char& c : base_full_low) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    if (clean == base_low || clean == base_full_low) return s;
+  }
+  if (clean == "2d") return "GH_Talent_c_2_d";
+  if (clean == "ghost") return "GH_Talent_simon_ghost_riley";
+  return "GH_Talent_" + clean;
+}
+
+std::string RockerNameFromKey(uint32_t key) {
+  for (const char* name : kKnownRockerNames) {
+    if (qb_bridge::CalculateQbKey(name) == key) return name;
+  }
+  char buf[32];
+  std::snprintf(buf, sizeof(buf), "0x%08X", key);
+  return buf;
+}
+
+int RockerIndexFromName(const std::string& name) {
+  std::string norm = NormalizeRockerName(name);
+  for (size_t i = 0; i < sizeof(kKnownRockerNames) / sizeof(kKnownRockerNames[0]); ++i) {
+    if (norm == kKnownRockerNames[i]) return static_cast<int>(i);
+  }
+  return 0;
+}
+
+void ApplyBandLineup(const BandConfig& band) {
+  if (band.vocalist.empty() && band.drummer.empty() && band.bassist.empty() && band.guitarist.empty()) return;
+  std::string voc = NormalizeRockerName(band.vocalist);
+  std::string drm = NormalizeRockerName(band.drummer);
+  std::string bas = NormalizeRockerName(band.bassist);
+  std::string gui = NormalizeRockerName(band.guitarist);
+  if (!voc.empty()) qb_bridge::Submit("set re_band_vocalist " + voc);
+  if (!drm.empty()) qb_bridge::Submit("set re_band_drummer " + drm);
+  if (!bas.empty()) qb_bridge::Submit("set re_band_bassist " + bas);
+  if (!gui.empty()) qb_bridge::Submit("set re_band_guitarist " + gui);
+  qb_bridge::Submit("run re_apply_band_members");
+  TRACE("[DE::Config] Alineacion de banda enviada a QB: Voc=" << voc
+        << " Drum=" << drm << " Bass=" << bas << " Guit=" << gui);
 }
 
 }  // namespace re_wor::de

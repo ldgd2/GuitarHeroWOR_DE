@@ -1,5 +1,5 @@
 // Barra flotante de la vista 3D: encuadres, opciones rapidas y progreso de carga.
-import { S } from '../../core/state.js';
+import { emit, S } from '../../core/state.js';
 import { setView, VIEW } from '../../core/view.js';
 import { ROLE_COLOR, ROLE_ES, ROLES } from '../../core/roles.js';
 import { copyProgram, shotFront, shotRole, shotTop } from '../../viewport/controls.js';
@@ -23,6 +23,7 @@ export function ViewTools() {
       <T k="flat" icon="sun" title="Luz horneada del escenario / luces dinamicas" />
       <T k="skeleton" icon="bone" title="Ver esqueleto (rig)" />
       <T k="maxView" icon="max" title="Ampliar la vista 3D" />
+      <button className={'tool' + (S.showHighway ? ' on' : '')} title="Gameplay Highway Full Song (Todos los instrumentos con Autoplay)" onClick={() => { S.showHighway = !S.showHighway; emit('highway'); }}><Icon n="gamepad" /></button>
     </div>
     <div className={'loadbar' + (pct < 100 ? ' on' : '')}><i style={{ width: pct + '%' }}></i><span>Cargando modelos y texturas {pct}%</span></div></>);
 }

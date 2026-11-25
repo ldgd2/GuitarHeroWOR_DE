@@ -200,6 +200,14 @@ struct GameConfig {
   std::string game_path = "";    // Ruta personalizada donde residen los datos del juego
 };
 
+// Seccion [band]. Alineacion de miembros de la banda (cantante, baterista, bajista, guitarrista).
+struct BandConfig {
+  std::string vocalist = "GH_Rocker_Echo";
+  std::string drummer = "GH_Rocker_Axel";
+  std::string bassist = "GH_Rocker_Judy";
+  std::string guitarist = "GH_Rocker_Johnny";
+};
+
 struct Config {
   GameConfig game;
   InputConfig input;
@@ -208,6 +216,7 @@ struct Config {
   HotkeyConfig hotkeys;
   std::vector<ModEntryConfig> mods;  // orden = prioridad (primero gana)
   DevConfig dev;
+  BandConfig band;
 };
 
 // Acceso global (thread-safe para lectura/escritura con el mutex).
@@ -226,5 +235,9 @@ std::string HotkeyOr(const std::string& key, const char* fallback);
 std::filesystem::path ConfigPath();
 void Load();
 bool Save();
+void ApplyBandLineup(const BandConfig& band);
+std::string NormalizeRockerName(const std::string& name);
+std::string RockerNameFromKey(uint32_t key);
+int RockerIndexFromName(const std::string& name);
 
 }  // namespace re_wor::de

@@ -170,6 +170,48 @@ std::string KeyboardNameForPath(const std::string& path) {
   return name;
 }
 
+bool KeyboardsMatch(const std::string& rule, const std::string& path, const std::string& rule_name) {
+  if (rule.empty() && rule_name.empty()) return false;
+  if (path.empty()) return false;
+  if (rule == "**" || rule == "*") return true;
+  if (!rule.empty() && rule == path) return true;
+
+  auto to_upper = [](std::string s) {
+    for (char& c : s) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+    return s;
+  };
+
+  const std::string ru = to_upper(rule);
+  const std::string pu = to_upper(path);
+  if (!ru.empty() && ru == pu) return true;
+
+  // Coincidencia por VID y PID (ej. VID_2A7A&PID_9597)
+  const size_t v1 = ru.find("VID_");
+  const size_t p1 = ru.find("PID_");
+  const size_t v2 = pu.find("VID_");
+  const size_t p2 = pu.find("PID_");
+  if (v1 != std::string::npos && p1 != std::string::npos &&
+      v2 != std::string::npos && p2 != std::string::npos) {
+    if (ru.substr(v1, 8) == pu.substr(v2, 8) && ru.substr(p1, 8) == pu.substr(p2, 8)) {
+      return true;
+    }
+  }
+
+  // Coincidencia por nombre amigable (ej. CASUE USB KB)
+  const std::string dev_name = to_upper(KeyboardNameForPath(path));
+  if (!rule_name.empty()) {
+    const std::string rnu = to_upper(rule_name);
+    if (dev_name == rnu || dev_name.find(rnu) != std::string::npos || rnu.find(dev_name) != std::string::npos) {
+      return true;
+    }
+  }
+  if (!ru.empty() && (dev_name == ru || dev_name.find(ru) != std::string::npos)) {
+    return true;
+  }
+
+  return false;
+}
+
 std::vector<MicInfo> ListMics() {
   std::vector<MicInfo> out;
   const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);

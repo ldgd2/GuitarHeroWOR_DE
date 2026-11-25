@@ -97,19 +97,19 @@ bool UpdatePlayerOneFallback(bool* nobody, bool apply) {
   }
   std::vector<KeyboardInfo> kbs;
   bool listed = false;
-  auto keyboard_ok = [&](const std::string& k) {
-    if (k.empty()) return false;
+  auto keyboard_ok = [&](const std::string& k, const std::string& kname) {
+    if (k.empty() && kname.empty()) return false;
     if (k == "*") return true;
     if (!listed) { kbs = ListKeyboards(); listed = true; }
     for (const auto& info : kbs)
-      if (info.path == k) return true;
+      if (KeyboardsMatch(k, info.path, kname)) return true;
     return false;
   };
   // jugador 1: su teclado enchufado o un mando fisico que le toque
-  bool p1 = keyboard_ok(pl[0].keyboard) || (g_assignment && g_assignment->UserHasPhysical(0));
+  bool p1 = keyboard_ok(pl[0].keyboard, pl[0].keyboard_name) || (g_assignment && g_assignment->UserHasPhysical(0));
   // alguien: cualquier mando conectado o cualquier teclado configurado y enchufado
   bool any = p1 || !ListPads().empty();
-  for (int i = 1; i < re_wor::de::kMaxPlayers && !any; i++) any = keyboard_ok(pl[i].keyboard);
+  for (int i = 1; i < re_wor::de::kMaxPlayers && !any; i++) any = keyboard_ok(pl[i].keyboard, pl[i].keyboard_name);
   if (apply) kb->SetMenuFallback(!p1);
   if (nobody) *nobody = !any;
   return !p1;

@@ -31,6 +31,10 @@ namespace ui {
 class ImGuiDialog;
 class Window;
 
+// ImDrawList::AddCallback(ImGuiBlendCallback, (void*)(intptr_t)ImmediateBlend): the following draws of that
+// list use that blend mode (until another one, or the end of the list).
+void ImGuiBlendCallback(const ImDrawList* list, const ImDrawCmd* cmd);
+
 class ImGuiDrawer : public WindowInputListener, public UIDrawer {
  public:
   using FontSetupCallback = std::function<void(ImFontAtlas*)>;

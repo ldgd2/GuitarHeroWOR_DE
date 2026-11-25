@@ -84,6 +84,68 @@ script ui_create_options
             { pad_left re_lang_change params = { dir = -1 } }
             { pad_right re_lang_change params = { dir = 1 } }
         ]
+        // Miembros de la banda: Vocalista, Guitarrista, Bajista, Baterista
+        if ScriptExists re_band_voc_text
+            re_band_voc_text
+            mainmenu_setup_option {
+                choose_script = re_band_voc_change
+                choose_params = { dir = 1 }
+                back_script = ui_options_pad_back_script
+                menu_item_text = <text>
+                screen_id = options_menu_id
+                helper_text = qs(0x03ac90f0)
+            }
+            AssignAlias id = <mainmenu_item_id> alias = re_band_voc_item
+            <mainmenu_item_id> :SE_SetProps event_handlers = [
+                { pad_left re_band_voc_change params = { dir = -1 } }
+                { pad_right re_band_voc_change params = { dir = 1 } }
+            ]
+
+            re_band_guit_text
+            mainmenu_setup_option {
+                choose_script = re_band_guit_change
+                choose_params = { dir = 1 }
+                back_script = ui_options_pad_back_script
+                menu_item_text = <text>
+                screen_id = options_menu_id
+                helper_text = qs(0x03ac90f0)
+            }
+            AssignAlias id = <mainmenu_item_id> alias = re_band_guit_item
+            <mainmenu_item_id> :SE_SetProps event_handlers = [
+                { pad_left re_band_guit_change params = { dir = -1 } }
+                { pad_right re_band_guit_change params = { dir = 1 } }
+            ]
+
+            re_band_bass_text
+            mainmenu_setup_option {
+                choose_script = re_band_bass_change
+                choose_params = { dir = 1 }
+                back_script = ui_options_pad_back_script
+                menu_item_text = <text>
+                screen_id = options_menu_id
+                helper_text = qs(0x03ac90f0)
+            }
+            AssignAlias id = <mainmenu_item_id> alias = re_band_bass_item
+            <mainmenu_item_id> :SE_SetProps event_handlers = [
+                { pad_left re_band_bass_change params = { dir = -1 } }
+                { pad_right re_band_bass_change params = { dir = 1 } }
+            ]
+
+            re_band_drum_text
+            mainmenu_setup_option {
+                choose_script = re_band_drum_change
+                choose_params = { dir = 1 }
+                back_script = ui_options_pad_back_script
+                menu_item_text = <text>
+                screen_id = options_menu_id
+                helper_text = qs(0x03ac90f0)
+            }
+            AssignAlias id = <mainmenu_item_id> alias = re_band_drum_item
+            <mainmenu_item_id> :SE_SetProps event_handlers = [
+                { pad_left re_band_drum_change params = { dir = -1 } }
+                { pad_right re_band_drum_change params = { dir = 1 } }
+            ]
+        endif
         main_menu_finalize
     endif
 endscript

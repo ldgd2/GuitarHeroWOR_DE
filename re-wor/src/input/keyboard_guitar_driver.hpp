@@ -98,6 +98,7 @@ class KeyboardGuitarDriver final : public rex::input::InputDriver,
   enum class Mode { kGuitar, kDrums, kPad };
   struct Player {
     std::string keyboard;          // "" ninguno, "*" cualquiera libre, o ruta
+    std::string keyboard_name;     // nombre para mostrar o buscar (ej: "CASUE USB KB")
     Mode mode = Mode::kGuitar;
     uint8_t subtype = 6;           // subtipo XInput que ve el juego
     bool has_mic = false;

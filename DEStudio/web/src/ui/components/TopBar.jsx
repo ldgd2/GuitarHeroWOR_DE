@@ -1,5 +1,5 @@
 // Barra superior: buscador de canciones, escenario y acciones.
-import { redo, S, undo } from '../../core/state.js';
+import { emit, redo, S, undo } from '../../core/state.js';
 import { backups, build, openSong, reload, save, setVenue, saveCopy } from '../actions.js';
 import { toast } from '../overlay.js';
 import { Icon, useBus, useRef, useState  } from '../react.jsx';
@@ -37,14 +37,22 @@ export function TopBar() {
       strokeLinecap="round" aria-hidden="true"><path d="M3.5 21 9.5 3M20.5 21 14.5 3M6.2 13h11.6M8 7.5h8" /></svg>
       <a href="index.html" title="Inicio de DE Studio">DE Studio</a><small className="muted">Canciones</small></strong>
     <SongPicker />
-    <div className="songname">{P ? (<><b>{P.song.name}{S.dirty && (<i className="dot" title="Cambios sin guardar"></i>)}</b>
-      <small className="muted">{P.song.editable ? P.song.mod || 'mod' : 'solo referencia'}</small></>) : (<span className="muted">{S.loadingSong ? 'Abriendo...' : 'Ninguna cancion abierta'}</span>)}</div>
+    <div className="songname">{P ? (<><b>{P.song.title || P.song.name}{S.dirty && (<i className="dot" title="Cambios sin guardar"></i>)}</b>
+      <small className="muted">{P.song.artist ? `${P.song.artist} (${P.song.year || P.song.mod})` : (P.song.editable ? P.song.mod || 'mod' : 'solo referencia')}</small></>) : (<span className="muted">{S.loadingSong ? 'Abriendo...' : 'Ninguna cancion abierta'}</span>)}</div>
     <i className="tbDiv" /><label className="venue">Escenario <select value={S.venueName || ''} onChange={e => setVenue(e.target.value)}>
       {S.venues.map(v => (<option key={v} value={v}>{v.replace(/^Z_/, '')}</option>))}</select></label>
     <span className="sep"></span>
     <Btn icon="undo" label="Deshacer" title="Deshacer (Ctrl+Z)" onClick={undo} disabled={!S.undo.length} cls="ghost" />
     <Btn icon="redo" label="Rehacer" title="Rehacer (Ctrl+Y)" onClick={redo} disabled={!S.redo.length} cls="ghost" />
     <i className="tbDiv" />
+    <Btn icon="music" label={P && (!P.gems || P.gems.length === 0) ? "Crear Chart (Pistas)" : "Auto-Chart"}
+      title="Mapear notas de guitarra, bajo, batería y voz a partir de pistas de audio (Moises, etc.)"
+      cls={P && (!P.gems || P.gems.length === 0) ? "primary" : ""}
+      onClick={() => { S.showAutoChart = true; emit('autochart'); }} disabled={!P?.song.editable} />
+    <Btn icon="gamepad" label="Gameplay Full Song"
+      title="Ver la interfaz del juego (highways de guitarra, bajo, batería y voz) con autoplay de banda completa"
+      cls={S.showHighway ? "primary on" : "ghost"}
+      onClick={() => { S.showHighway = !S.showHighway; emit('highway'); }} disabled={!P} />
     <Btn icon="save" label="Guardar" title="Guarda el proyecto en la biblioteca: un solo archivo .desp con todo (no toca el juego) - Ctrl+S" onClick={save} disabled={!P} />
     <Btn icon="copy" label="Copia" title="Guarda una copia del proyecto (.desp) en otra carpeta" onClick={saveCopy} disabled={!P} cls="ghost" />
     <Btn icon="reload" label="Releer" title="Descarta el proyecto guardado y vuelve a leer la cancion del juego" onClick={reload} disabled={!P} cls="ghost" />

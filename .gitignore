@@ -8,14 +8,13 @@
 /re-wor/assets/*
 !/re-wor/assets/.gitignore
 /re-wor/user/
+/re-wor/user_backups/
 /re-wor/mods/*
 /mods/*
 /song/
 *.iso
 *.xex
-*.pak.xen
-*.pab.xen
-*.fsb.xen
+*.xen
 wor_fsb_keys.bin
 
 # ---- SDKs y repositorios de terceros (los descarga setup.bat) ----------------------------------------
@@ -38,7 +37,7 @@ CMakeUserPresets.json
 *.pdb
 *.exe
 *.dll
-
+release/
 # ---- DE Studio: caches, copias de seguridad y proyectos locales -------------------------------------
 /DEStudio/cache/
 /DEStudio/backups/
@@ -64,6 +63,11 @@ crashdumps/
 *.tmp
 *.bak
 nul
+/scratch/
+# clave de sesion del puente de desarrollo (la escribe el juego al arrancar)
+dev_bridge.json
+# copia local de la configuracion cuando el juego se arranca desde la raiz (la de verdad es re-wor/re_wor_de.toml)
+/re_wor_de.toml
 
 # ---- Editores, IA y sistema ---------------------------------------------------------------------------
 .vs/

@@ -68,3 +68,110 @@ def note_section(note: bytes, section: str) -> list[list[int]]:
             return [list(struct.unpack_from(">II", note, off + i * 8)) for i in range(cnt)]
         off += cnt * size
     return []
+
+
+_NOTE_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
+
+
+def midi_to_name(pitch: int) -> str:
+    if pitch < 0 or pitch > 127:
+        return ""
+    octave = (pitch // 12) - 1
+    note = _NOTE_NAMES[pitch % 12]
+    return f"{note}{octave}"
+
+
+def decode_full_chart(note_data: bytes) -> dict:
+    """Decodifica un archivo .note completo de WoR a estructuras legibles de todas las dificultades e instrumentos."""
+    if not note_data or len(note_data) < 28:
+        return {}
+    magic, song_key, num_sections, note_key = struct.unpack_from(">IIII", note_data, 0)
+    if magic != 0x40C001A3:
+        return {}
+
+    off = 28
+    sections = {}
+    for _ in range(num_sections):
+        if off + 16 > len(note_data):
+            break
+        name_key, cnt, type_key, elem_size = struct.unpack_from(">IIII", note_data, off)
+        off += 16
+        sections[name_key] = (cnt, elem_size, off)
+        off += cnt * elem_size
+
+    def unpack_instr(instr: str, diff: str) -> list[dict]:
+        k = qbkey(f"{instr}{diff}instrument")
+        if k not in sections:
+            return []
+        cnt, sz, o = sections[k]
+        notes = []
+        for i in range(cnt):
+            pos = o + i * sz
+            if sz == 9:  # expert drums
+                t, ln, m, acc, _ = struct.unpack_from(">IHBBB", note_data, pos)
+            elif sz >= 8:
+                t, ln, m, acc = struct.unpack_from(">IHBB", note_data, pos)
+            else:
+                continue
+            notes.append({
+                "t": int(t),
+                "len": int(ln),
+                "mask": int(m),
+                "hopo": bool(m & 64),
+                "open": bool(m & 32),
+                "accent": int(acc),
+            })
+        return notes
+
+    out = {
+        "fretbars": [],
+        "guitar": {},
+        "bass": {},
+        "drums": {},
+        "vocals": [],
+        "vocal_phrases": [],
+        "star_power": {},
+    }
+
+    # Fretbars
+    k_fret = qbkey("fretbar")
+    if k_fret in sections:
+        cnt, sz, o = sections[k_fret]
+        out["fretbars"] = [int(struct.unpack_from(">I", note_data, o + i * 4)[0]) for i in range(cnt)]
+
+    # Vocals
+    k_voc = qbkey("vocals")
+    if k_voc in sections:
+        cnt, sz, o = sections[k_voc]
+        for i in range(cnt):
+            t, ln, p = struct.unpack_from(">IHB", note_data, o + i * 7)
+            pitch = int(p)
+            out["vocals"].append({
+                "t": int(t),
+                "len": int(ln),
+                "p": pitch,
+                "name": midi_to_name(pitch),
+            })
+
+    # Vocal phrases
+    k_phr = qbkey("vocalphrase")
+    if k_phr in sections:
+        cnt, sz, o = sections[k_phr]
+        out["vocal_phrases"] = [int(struct.unpack_from(">I", note_data, o + i * 4)[0]) for i in range(cnt)]
+
+    # Instruments por dificultad
+    for instr in ("guitar", "bass", "drums"):
+        out["star_power"][instr] = []
+        for diff in ("expert", "hard", "medium", "easy", "beginner"):
+            out[instr][diff] = unpack_instr(instr, diff)
+            # Star power
+            k_star = qbkey(f"{instr}{diff}starpower")
+            if k_star in sections:
+                cnt, sz, o = sections[k_star]
+                if not out["star_power"][instr]:
+                    for i in range(cnt):
+                        st, ln = struct.unpack_from(">IH", note_data, o + i * 6)
+                        out["star_power"][instr].append({"t": int(st), "len": int(ln)})
+
+    return out
+

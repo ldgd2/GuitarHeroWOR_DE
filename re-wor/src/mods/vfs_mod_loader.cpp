@@ -1,6 +1,7 @@
 #include "mods/vfs_mod_loader.hpp"
 #include "memory/memory_heaps.hpp"
 #include "core/crash_handler.hpp"
+#include "core/path_resolver.hpp"
 
 #include <iostream>
 #include <fstream>
@@ -98,22 +99,50 @@ std::filesystem::path ResolveModFilePath(const std::string& requested_path) {
   }
 
   // =========================================================================
-  // NIVEL 3: mods/song/<SongName>/Content/... (Estructura WTDE nativa suelta)
+  // NIVEL 3: mods/{song,characters,venues} y assets/data/pak/mods/{song,characters,venues}
   // =========================================================================
-  if (fs::exists(g_loader_config.song_mods_path, ec)) {
-    for (const auto& entry : fs::directory_iterator(g_loader_config.song_mods_path, ec)) {
-      if (!entry.is_directory(ec)) continue;
+  {
+    auto search_folder_tree = [&](const fs::path& base_dir) -> std::optional<fs::path> {
+      if (!fs::exists(base_dir, ec)) return std::nullopt;
+      if (auto res = check_path(base_dir / clean_p)) return *res;
+      if (auto res = check_path(base_dir / filename)) return *res;
 
-      fs::path song_folder = entry.path();
-      fs::path content_folder = song_folder / "Content";
+      for (const auto& entry : fs::directory_iterator(base_dir, ec)) {
+        if (!entry.is_directory(ec)) continue;
+        fs::path folder = entry.path();
+        if (auto res = check_path(folder / filename)) return *res;
+        if (auto res = check_path(folder / "Content" / filename)) return *res;
+        if (auto res = check_path(folder / "Content" / "MUSIC" / filename)) return *res;
+        if (auto res = check_path(folder / clean_p)) return *res;
+        if (auto res = check_path(folder / "Content" / clean_p)) return *res;
 
-      // 1. En carpeta Content/MUSIC
-      if (auto res = check_path(content_folder / "MUSIC" / filename)) return *res;
-      // 2. En carpeta Content/
-      if (auto res = check_path(content_folder / filename)) return *res;
-      // 3. En la raíz de la canción
-      if (auto res = check_path(song_folder / filename)) return *res;
-    }
+        // Búsqueda recursiva para subcarpetas anidadas como Content/models/...
+        for (const auto& sub : fs::recursive_directory_iterator(folder, ec)) {
+          if (!sub.is_directory(ec) && sub.path().filename() == filename) {
+            return fs::weakly_canonical(sub.path(), ec);
+          }
+        }
+      }
+      return std::nullopt;
+    };
+
+    // 1. song (mods/song, pak/mods/song y pak/mod/song)
+    if (auto res = search_folder_tree(g_loader_config.song_mods_path)) return *res;
+    if (auto res = search_folder_tree(g_loader_config.pak_mods_song_path)) return *res;
+    if (auto res = search_folder_tree(g_loader_config.assets_data_path / "pak" / "mod" / "song")) return *res;
+    if (auto res = search_folder_tree(g_loader_config.assets_data_path / "pak" / "mod" / "songs")) return *res;
+
+    // 2. characters (mods/characters, pak/mods/characters y pak/mod/characters)
+    if (auto res = search_folder_tree(g_loader_config.characters_mods_path)) return *res;
+    if (auto res = search_folder_tree(g_loader_config.pak_mods_characters_path)) return *res;
+    if (auto res = search_folder_tree(g_loader_config.assets_data_path / "pak" / "mod" / "characters")) return *res;
+    if (auto res = search_folder_tree(g_loader_config.assets_data_path / "pak" / "mod" / "character")) return *res;
+
+    // 3. venues (mods/venues, pak/mods/venues y pak/mod/venues)
+    if (auto res = search_folder_tree(g_loader_config.venues_mods_path)) return *res;
+    if (auto res = search_folder_tree(g_loader_config.pak_mods_venues_path)) return *res;
+    if (auto res = search_folder_tree(g_loader_config.assets_data_path / "pak" / "mod" / "venues")) return *res;
+    if (auto res = search_folder_tree(g_loader_config.assets_data_path / "pak" / "mod" / "venue")) return *res;
   }
 
   // =========================================================================
@@ -137,7 +166,8 @@ std::filesystem::path ResolveModFilePath(const std::string& requested_path) {
 
     // Buscar en subcarpetas del juego original por filename
     static const char* subdirs[] = {
-      "pak", "zones", "songs", "ui_images", "music", "scripts", "fxfiles", "anims"
+      "pak", "zones", "songs", "ui_images", "music", "scripts", "fxfiles", "anims",
+      "models", "models/talent", "pak/mods", "pak/mods/characters", "pak/mods/venues", "pak/mods/song"
     };
     for (const char* sub : subdirs) {
       if (auto res = check_path(g_loader_config.assets_data_path / sub / filename)) return *res;
@@ -239,13 +269,38 @@ bool InitializeVFSModLoader(rex::Runtime* runtime, const ModLoaderConfig& config
   g_runtime = runtime;
   g_loader_config = config;
 
+  auto base_dir = re_wor::core::get_base_directory();
+  auto assets_dir = re_wor::core::get_assets_directory();
+
+  if (g_loader_config.baked_data_path.is_relative()) g_loader_config.baked_data_path = base_dir / g_loader_config.baked_data_path;
+  if (g_loader_config.raw_data_path.is_relative()) g_loader_config.raw_data_path = base_dir / g_loader_config.raw_data_path;
+  if (g_loader_config.song_mods_path.is_relative()) g_loader_config.song_mods_path = base_dir / g_loader_config.song_mods_path;
+  if (g_loader_config.characters_mods_path.is_relative()) g_loader_config.characters_mods_path = base_dir / g_loader_config.characters_mods_path;
+  if (g_loader_config.venues_mods_path.is_relative()) g_loader_config.venues_mods_path = base_dir / g_loader_config.venues_mods_path;
+  if (g_loader_config.base_mods_path.is_relative()) g_loader_config.base_mods_path = base_dir / g_loader_config.base_mods_path;
+
+  if (g_loader_config.pak_mods_path.is_relative()) g_loader_config.pak_mods_path = assets_dir / "data" / "pak" / "mods";
+  if (g_loader_config.pak_mods_characters_path.is_relative()) g_loader_config.pak_mods_characters_path = assets_dir / "data" / "pak" / "mods" / "characters";
+  if (g_loader_config.pak_mods_song_path.is_relative()) g_loader_config.pak_mods_song_path = assets_dir / "data" / "pak" / "mods" / "song";
+  if (g_loader_config.pak_mods_venues_path.is_relative()) g_loader_config.pak_mods_venues_path = assets_dir / "data" / "pak" / "mods" / "venues";
+  if (g_loader_config.assets_data_path.is_relative()) g_loader_config.assets_data_path = assets_dir / "data";
+  if (g_loader_config.assets_path.is_relative()) g_loader_config.assets_path = assets_dir;
+
   std::error_code ec;
   // Crear las carpetas de la arquitectura si no existen
   fs::create_directories(g_loader_config.baked_data_path / "streams", ec);
   fs::create_directories(g_loader_config.baked_data_path / "songs", ec);
   fs::create_directories(g_loader_config.baked_data_path / "pak", ec);
   fs::create_directories(g_loader_config.raw_data_path / "scripts", ec);
+  fs::create_directories(g_loader_config.characters_mods_path, ec);
+  fs::create_directories(g_loader_config.venues_mods_path, ec);
   fs::create_directories(g_loader_config.song_mods_path, ec);
+  fs::create_directories(g_loader_config.pak_mods_characters_path, ec);
+  fs::create_directories(g_loader_config.pak_mods_venues_path, ec);
+  fs::create_directories(g_loader_config.pak_mods_song_path, ec);
+  fs::create_directories(assets_dir / "data" / "pak" / "mod" / "characters", ec);
+  fs::create_directories(assets_dir / "data" / "pak" / "mod" / "venues", ec);
+  fs::create_directories(assets_dir / "data" / "pak" / "mod" / "song", ec);
   fs::create_directories(g_loader_config.base_mods_path, ec);
 
   // Expansión de Heaps si está habilitada

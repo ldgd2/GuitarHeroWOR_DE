@@ -1,7 +1,9 @@
 // Ventana modal y avisos.
-import { S } from '../../core/state.js';
+import { emit, S } from '../../core/state.js';
 import { closeModal } from '../overlay.js';
-import { useBus, useEffect, useRef, useState  } from '../react.jsx';
+import { useBus, useEffect, useRef, useState } from '../react.jsx';
+import { AutoChartModal } from './AutoChartModal.jsx';
+import { FullSongHighway } from '../highway/FullSongHighway.jsx';
 
 function Modal({ m }) {
   const [v, setV] = useState(m.input ?? '');
@@ -17,7 +19,9 @@ function Modal({ m }) {
 }
 
 export function Overlays() {
-  useBus('modal', 'toast');
+  useBus('modal', 'toast', 'autochart', 'highway');
   return (<>{S.modal && (<Modal key={S.modal.html} m={S.modal} />)}
+    {S.showAutoChart && (<AutoChartModal onClose={() => { S.showAutoChart = false; emit('autochart'); }} />)}
+    {S.showHighway && (<FullSongHighway onClose={() => { S.showHighway = false; emit('highway'); }} />)}
     <div className="toasts">{S.toasts.map(t => (<div key={t.id} className={'toast ' + t.kind}>{t.text}</div>))}</div></>);
 }

@@ -10,7 +10,15 @@ export const S = {
 export const $ = id => document.getElementById(id);
 
 export async function api(url, opt) {
-  const r = await fetch(url, opt);
+  let init = opt;
+  if (opt && typeof opt === 'object' && !opt.method && !opt.headers && !opt.body) {
+    init = {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(opt),
+    };
+  }
+  const r = await fetch(url, init);
   const j = await r.json();
   if (!r.ok || j.error) throw new Error(j.error || r.statusText);
   return j;

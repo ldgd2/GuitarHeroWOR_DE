@@ -43,4 +43,7 @@ std::string KeyboardPathForId(uint32_t id);
 // Nombre para mostrar de un teclado por su ruta
 std::string KeyboardNameForPath(const std::string& path);
 
+// Comprueba si un dispositivo coincide con la regla de configuracion (ruta, VID/PID o nombre)
+bool KeyboardsMatch(const std::string& rule, const std::string& path, const std::string& rule_name = "");
+
 }  // namespace re_wor::input

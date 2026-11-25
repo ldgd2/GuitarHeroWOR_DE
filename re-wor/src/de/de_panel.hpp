@@ -36,6 +36,7 @@ class DePanelDialog final : public rex::ui::ImGuiDialog {
   void DrawContentTab(const char* type_filter_a, const char* type_filter_b, const char* help);
   void DrawDevTab();
   void DrawGraphicsTab();
+  void DrawBandTab();
   void RunConsoleLine(const std::string& line);
 
   void RefreshMods();

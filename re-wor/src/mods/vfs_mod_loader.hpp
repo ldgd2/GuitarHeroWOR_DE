@@ -18,6 +18,12 @@ struct ModLoaderConfig {
   std::filesystem::path baked_data_path = "mods/baked/data";
   std::filesystem::path raw_data_path = "mods/raw/data";
   std::filesystem::path song_mods_path = "mods/song";
+  std::filesystem::path characters_mods_path = "mods/characters";
+  std::filesystem::path venues_mods_path = "mods/venues";
+  std::filesystem::path pak_mods_path = "assets/data/pak/mods";
+  std::filesystem::path pak_mods_characters_path = "assets/data/pak/mods/characters";
+  std::filesystem::path pak_mods_song_path = "assets/data/pak/mods/song";
+  std::filesystem::path pak_mods_venues_path = "assets/data/pak/mods/venues";
   std::filesystem::path base_mods_path = "mods";
   std::filesystem::path assets_data_path = "assets/data";
   std::filesystem::path assets_path = "assets";

@@ -178,7 +178,7 @@ class Chart:
     vocal_markers: list[tuple[int, str]] = field(default_factory=list)
 
 
-DIFFS = ("easy", "medium", "hard", "expert")
+DIFFS = ("beginner", "easy", "medium", "hard", "expert")
 # instrumento WoR -> prefijo del array de notas de WT
 WT_PARTS = {"guitar": "song", "bass": "song_rhythm", "drums": "song_drum"}
 WT_STAR = {"guitar": "", "bass": "rhythm_", "drums": "drum_"}

@@ -124,6 +124,9 @@ def build(proj: dict) -> dict:
     for e in ents:
         if e.fullname == qbkey(f"songs{BS}{name}.perf"):
             e.data = rebuild_perf_lists(perf_write(e.data, proj["cameras"]), events)
+        elif "note_data_b64" in proj and proj["note_data_b64"] and e.fullname == qbkey(f"songs{BS}{name}.note"):
+            import base64
+            e.data = base64.b64decode(proj["note_data_b64"])
     added = _add_imported_skas(ents, clips, name, facial or ())
 
     data = write_pak(ents, header_area=first, last=last)

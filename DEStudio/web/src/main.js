@@ -30,6 +30,7 @@ import { Overlays } from './ui/components/Overlays.jsx';
 import { Timeline } from './ui/timeline/Timeline.jsx';
 import { KfDock, KfSide } from './keyframes/KeyframeEditor.jsx';
 import './css/keyframes.css';
+import './css/highway.css';
 import './viewport/props.js';
 import { on } from './core/state.js';
 import { VIEW } from './core/view.js';
@@ -86,6 +87,9 @@ const qs = new URLSearchParams(location.search);
       await openSong(last);
       if (+qs.get('t')) { S.t = +qs.get('t'); emit('timeline'); }
       if (qs.get('venue') && S.venues.includes(qs.get('venue'))) await setVenue(qs.get('venue'), false);
+      if (qs.get('new') === '1' || qs.get('autochart') === '1') {
+        setTimeout(() => { S.showAutoChart = true; emit('autochart'); }, 400);
+      }
     } else await setVenue(S.venues.includes('Z_Barbarian') ? 'Z_Barbarian' : S.venues[0], false);
     if (qs.get('tab')) { S.tab = qs.get('tab'); refresh(); }
     if (ROLES.includes(qs.get('cam'))) shotRole(qs.get('cam')); else shotFront();

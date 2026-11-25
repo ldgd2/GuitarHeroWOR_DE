@@ -33,6 +33,7 @@
 #include "de/de_hooks.hpp"
 #include "de/frame_pacing.hpp"
 #include "de/edfx.hpp"
+#include "de/mod_manager.hpp"
 #include "generated/re_wor_pch.h"
 
 // Funciones del motor (direcciones medidas en el codigo recompilado)
@@ -483,7 +484,10 @@ bool LoadQbFile(PPCContext& ctx, uint8_t* base, const std::filesystem::path& pat
   for (const auto& h : FileHooks(data, stem)) {
     std::string r;
     if (FindEntry(base, CalculateQbKey("re_orig_" + h), nullptr)) continue;   // ya envuelto
-    if (!RenameSymbol(base, h, "re_orig_" + h, r)) { reply = stem + ": " + r; return false; }
+    if (!RenameSymbol(base, h, "re_orig_" + h, r)) {
+      TRACE("[scripts] " << stem << ": hook opcional '" << h << "' omitido (" << r << ")");
+      continue;
+    }
     hooks += " " + h;
   }
   const std::string name = "scripts\\re_wor\\" + stem + ".qb";
@@ -503,15 +507,28 @@ bool LoadQbFile(PPCContext& ctx, uint8_t* base, const std::filesystem::path& pat
 // Carga <carpeta del juego>/qb/*.qb.xen por orden alfabetico
 void LoadScriptFolder(PPCContext& ctx, uint8_t* base) {
   namespace fs = std::filesystem;
-  std::error_code ec;
+  auto list_qb = [](const fs::path& dir) {
+    std::error_code ec;
+    std::vector<fs::path> found;
+    for (const auto& it : fs::directory_iterator(dir, ec)) {
+      const std::string n = it.path().filename().string();
+      if (it.is_regular_file() && n.size() > 7 && n.substr(n.size() - 7) == ".qb.xen") found.push_back(it.path());
+    }
+    std::sort(found.begin(), found.end());
+    return found;
+  };
   const fs::path dir = re_wor::core::get_executable_directory() / "qb";   // junto al .exe (CMake)
-  std::vector<fs::path> files;
-  for (const auto& it : fs::directory_iterator(dir, ec)) {
-    const std::string n = it.path().filename().string();
-    if (it.is_regular_file() && n.size() > 7 && n.substr(n.size() - 7) == ".qb.xen") files.push_back(it.path());
-  }
-  std::sort(files.begin(), files.end());
+  std::vector<fs::path> files = list_qb(dir);
   TRACE("[scripts] " << files.size() << " archivo(s) en " << dir.string());
+  // despues, los de mods/<mod>/qb de cada mod activo (p. ej. el registro de escenarios y personajes que
+  // genera tools/universal_mod_converter.py): asi sus scripts ven ya los de qb/
+  for (const auto& mod : re_wor::de::ModManager::Instance().List()) {
+    if (!mod.enabled) continue;
+    auto extra = list_qb(mod.path / "qb");
+    if (extra.empty()) continue;
+    TRACE("[scripts] " << extra.size() << " archivo(s) del mod " << mod.folder);
+    files.insert(files.end(), extra.begin(), extra.end());
+  }
   for (const auto& p : files) {
     std::string reply;
     const bool ok = LoadQbFile(ctx, base, p, reply);
@@ -803,6 +820,9 @@ void OnLogicFrame(PPCContext& ctx, uint8_t* base) {
     g_scripts_loaded = true;
     LoadScriptFolder(ctx, base);
     ApplyEngineLimitsPatches(base);
+    std::string reg_rep;
+    Run(ctx, base, "re_register_ghwt_assets", "", reg_rep);
+    re_wor::de::ApplyBandLineup(re_wor::de::Get().band);
   }
   std::vector<Order> todo;
   {
@@ -869,6 +889,23 @@ bool WriteIntGlobal(const std::string& name, uint8_t* base, int value) {
   uint8_t type = 0;
   if (!e || !SafeRead8(base, e + 2, &type) || type != kInt) return false;
   REX_STORE_U32(e + 12, static_cast<uint32_t>(value));
+  return true;
+}
+
+bool ReadNameGlobal(const std::string& name, uint8_t* base, uint32_t* out) {
+  const uint32_t e = FindSymbol(base, CalculateQbKey(name));
+  uint8_t type = 0;
+  uint32_t raw = 0;
+  if (!e || !SafeRead8(base, e + 2, &type) || type != kName || !SafeRead32(base, e + 12, &raw)) return false;
+  if (out) *out = raw;
+  return true;
+}
+
+bool WriteNameGlobal(const std::string& name, uint8_t* base, uint32_t value) {
+  const uint32_t e = FindSymbol(base, CalculateQbKey(name));
+  uint8_t type = 0;
+  if (!e || !SafeRead8(base, e + 2, &type) || type != kName) return false;
+  REX_STORE_U32(e + 12, value);
   return true;
 }
 
@@ -947,6 +984,124 @@ void ApplyEngineLimitsPatches(uint8_t* base) {
   count += WriteIntGlobal("node_particle_node", base, part_node) ? 1 : 0;
   count += WriteIntGlobal("node_light_buff", base, 600) ? 1 : 0;
   TRACE("[QBBridge] Limites optimizados del motor (particulas=" << part_level << ", cull=" << cull_val << ", buff=" << part_buff << "): " << count << " simbolos aplicados");
+
+  // Registrar modo de batalla (PvP Battle Mode) en el motor
+  const uint32_t k_battle = CalculateQbKey("battle");
+  const uint32_t k_faceoff = CalculateQbKey("faceoff");
+
+  // 1. Simbolo 'battle': clonar el CStruct de 'faceoff' con su propio nombre visible ("MODO DUELO")
+  if (!FindEntry(base, k_battle, nullptr)) {
+    uint32_t table = 0;
+    if (SafeRead32(base, kSymbolTable, &table) && table && g_alloc) {
+      const uint32_t sym_faceoff = FindSymbol(base, k_faceoff);
+      uint32_t faceoff_st = 0;
+      if (sym_faceoff && SafeRead32(base, sym_faceoff + 12, &faceoff_st) && faceoff_st) {
+        // Reservar nuevo CStruct para battle (8 bytes header)
+        uint32_t battle_st = g_alloc(8);
+        if (battle_st) {
+          uint32_t f_hdr0 = 0;
+          SafeRead32(base, faceoff_st, &f_hdr0);
+          REX_STORE_U32(battle_st, f_hdr0);
+          REX_STORE_U32(battle_st + 4, 0);
+
+          const char* title_text = "MODO BATALLA";
+          const uint32_t title_len = static_cast<uint32_t>(std::strlen(title_text) + 1);
+          uint32_t title_mem = g_alloc(title_len);
+          if (title_mem) {
+            std::memcpy(base + title_mem, title_text, title_len);
+          }
+
+          // Clonar componentes de faceoff_st
+          uint32_t src_comp = 0;
+          SafeRead32(base, faceoff_st + 4, &src_comp);
+          uint32_t prev_comp = 0;
+          const uint32_t k_text = CalculateQbKey("text");
+          const uint32_t k_upper_text = CalculateQbKey("upper_text");
+
+          while (src_comp) {
+            uint32_t new_comp = g_alloc(16);
+            if (!new_comp) break;
+            std::memcpy(base + new_comp, base + src_comp, 16);
+            REX_STORE_U32(new_comp + 12, 0);
+
+            uint32_t key = 0;
+            SafeRead32(base, new_comp + 4, &key);
+            if (title_mem && (key == k_text || key == k_upper_text)) {
+              REX_STORE_U8(new_comp + 2, kString); // 3 = kString (texto propio)
+              REX_STORE_U32(new_comp + 8, title_mem);
+            }
+
+            if (prev_comp == 0) {
+              REX_STORE_U32(battle_st + 4, new_comp);
+            } else {
+              REX_STORE_U32(prev_comp + 12, new_comp);
+            }
+            prev_comp = new_comp;
+            SafeRead32(base, src_comp + 12, &src_comp);
+          }
+
+          // Registrar simbolo 'battle' en la tabla
+          uint32_t sym_mem = g_alloc(20);
+          if (sym_mem) {
+            uint32_t dst = BucketAddr(table, k_battle);
+            uint32_t old_head = 0;
+            SafeRead32(base, dst, &old_head);
+
+            REX_STORE_U16(sym_mem, 0);
+            REX_STORE_U8(sym_mem + 2, kStruct); // 10 = kStruct
+            REX_STORE_U8(sym_mem + 3, 0);
+            REX_STORE_U32(sym_mem + 4, k_battle);
+            REX_STORE_U32(sym_mem + 8, 0);
+            REX_STORE_U32(sym_mem + 12, battle_st);
+            REX_STORE_U32(sym_mem + 16, old_head);
+
+            REX_STORE_U32(dst, sym_mem);
+            TRACE("[battle] Simbolo 'battle' registrado como CStruct propio ('MODO BATALLA') en 0x" << std::hex << sym_mem << std::dec);
+          }
+        }
+      }
+    }
+  }
+
+  // 2. Anadir 'battle' a competitive_rules_array manteniendo faceoff como primera regla (posicion 0)
+  const uint32_t sym_e = FindSymbol(base, CalculateQbKey("competitive_rules_array"));
+  if (sym_e && g_alloc) {
+    uint8_t atype = 0;
+    SafeRead8(base, sym_e + 2, &atype);
+    uint32_t arr_ptr = 0;
+    SafeRead32(base, sym_e + 12, &arr_ptr);
+    if (atype == kArray && arr_ptr) {
+      uint32_t count = 0, old_data = 0;
+      SafeRead32(base, arr_ptr + 4, &count);
+      SafeRead32(base, arr_ptr + 8, &old_data);
+
+      bool already_has = false;
+      for (uint32_t i = 0; i < count; ++i) {
+        uint32_t k = 0;
+        SafeRead32(base, old_data + (i * 4), &k);
+        if (k == k_battle) { already_has = true; break; }
+      }
+
+      if (!already_has && count > 0 && old_data) {
+        const uint32_t new_count = count + 1;
+        const uint32_t new_data = g_alloc(new_count * 4);
+        if (new_data) {
+          // Copiar las reglas existentes preservando 'faceoff' al inicio
+          for (uint32_t i = 0; i < count; ++i) {
+            uint32_t item = 0;
+            SafeRead32(base, old_data + (i * 4), &item);
+            REX_STORE_U32(new_data + (i * 4), item);
+          }
+          // Agregar 'battle' al conjunto de modos competitivos
+          REX_STORE_U32(new_data + (count * 4), k_battle);
+
+          REX_STORE_U32(arr_ptr + 4, new_count);
+          REX_STORE_U32(arr_ptr + 8, new_data);
+          TRACE("[battle] 'battle' anadido a competitive_rules_array (" << count << " -> " << new_count << " reglas)");
+        }
+      }
+    }
+  }
 }
 
 std::vector<LogEntry> GetRecentLogs() {

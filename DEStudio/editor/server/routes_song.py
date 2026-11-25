@@ -50,6 +50,12 @@ def songs(req):
     return list_songs()
 
 
+@router.post("/api/song/create_custom")
+def song_create_custom(req):
+    from ..song.custom import create_custom_song
+    return create_custom_song(req.json())
+
+
 @router.get("/api/project")
 def project(req):
     sid = req.arg("id")

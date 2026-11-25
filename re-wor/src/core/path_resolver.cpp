@@ -17,18 +17,24 @@ namespace {
 
 static std::filesystem::path s_custom_game_path;
 
-static bool CheckValidDirectory(const std::filesystem::path& dir, std::filesystem::path& out_base) {
-  if (dir.empty()) return false;
+static bool CheckValidDirectory(const std::filesystem::path& in_dir, std::filesystem::path& out_base) {
+  if (in_dir.empty()) return false;
   std::error_code ec;
+  std::filesystem::path dir = in_dir.lexically_normal();
   if (!std::filesystem::is_directory(dir, ec)) return false;
 
-  // Si contiene subcarpeta "assets"
+  // 1. Caso estándar: dir contiene subcarpeta "assets" con default.xex o qb.pak.xen
   if (std::filesystem::is_directory(dir / "assets", ec)) {
-    out_base = std::filesystem::weakly_canonical(dir, ec);
-    return true;
+    if (std::filesystem::is_regular_file(dir / "assets" / "default.xex", ec) ||
+        std::filesystem::is_regular_file(dir / "assets" / "data" / "pak" / "qb.pak.xen", ec)) {
+      out_base = std::filesystem::weakly_canonical(dir, ec);
+      return true;
+    }
   }
-  // Si contiene subcarpeta "data" directamente (o es la carpeta assets en si misma)
-  if (std::filesystem::is_directory(dir / "data", ec)) {
+
+  // 2. Si dir directamente contiene default.xex o qb.pak.xen (o dir es en sí la carpeta "assets")
+  if (std::filesystem::is_regular_file(dir / "default.xex", ec) ||
+      std::filesystem::is_regular_file(dir / "data" / "pak" / "qb.pak.xen", ec)) {
     if (dir.filename() == "assets") {
       out_base = std::filesystem::weakly_canonical(dir.parent_path(), ec);
     } else {
@@ -36,11 +42,7 @@ static bool CheckValidDirectory(const std::filesystem::path& dir, std::filesyste
     }
     return true;
   }
-  // Si contiene "assets/data"
-  if (std::filesystem::is_directory(dir / "assets" / "data", ec)) {
-    out_base = std::filesystem::weakly_canonical(dir, ec);
-    return true;
-  }
+
   return false;
 }
 
@@ -69,7 +71,10 @@ static std::filesystem::path ReadConfiguredPath(const std::filesystem::path& cfg
             size_t q1 = val.find_first_of("'\"");
             size_t q2 = val.find_last_of("'\"");
             if (q1 != std::string::npos && q2 != std::string::npos && q2 > q1) {
-              return std::filesystem::path(val.substr(q1 + 1, q2 - q1 - 1));
+              // relativa a la carpeta del .toml (asi el repositorio funciona clonado en cualquier sitio)
+              std::filesystem::path p(val.substr(q1 + 1, q2 - q1 - 1));
+              if (p.is_relative()) p = cfg_path.parent_path() / p;
+              return p;
             }
           }
         }
@@ -84,7 +89,14 @@ static void SaveConfiguredPath(const std::filesystem::path& cfg_path, const std:
     std::error_code ec;
     std::string content;
     bool updated = false;
-    std::string path_str = target_path.string();
+    // se guarda relativa a la carpeta del .toml si se puede (misma unidad); si no, absoluta
+    std::filesystem::path stored = target_path;
+    {
+      std::error_code rec;
+      auto rel = std::filesystem::relative(target_path, cfg_path.parent_path(), rec);
+      if (!rec && !rel.empty()) stored = rel;
+    }
+    std::string path_str = stored.generic_string();
     std::string new_entry = "game_path = '" + path_str + "'";
 
     if (std::filesystem::exists(cfg_path, ec)) {
@@ -246,13 +258,15 @@ std::filesystem::path get_base_directory() {
 
   // 3. Comprobar ubicaciones candidatas estándar
   std::vector<std::filesystem::path> candidates = {
+    exe_dir.parent_path().parent_path().parent_path(), // out/build/win-amd64-relwithdebinfo -> re-wor
+    exe_dir / ".." / ".." / "..",
+    cwd / "re-wor",
+    cwd,
+    exe_dir.parent_path().parent_path().parent_path().parent_path(),
+    exe_dir / ".." / ".." / ".." / "..",
     exe_dir,
-    exe_dir / ".." / ".." / "..",        // out/build/win-amd64-relwithdebinfo -> re-wor
-    exe_dir / ".." / ".." / ".." / "..",  // out/build/... -> root
     exe_dir / "..",
     exe_dir / ".." / "..",
-    cwd,
-    cwd / "re-wor",
     cwd / ".."
   };
 
@@ -299,10 +313,14 @@ std::filesystem::path get_base_directory() {
 std::filesystem::path get_assets_directory() {
   auto base = get_base_directory();
   std::error_code ec;
-  if (std::filesystem::is_directory(base / "assets", ec)) {
+  if (std::filesystem::is_directory(base / "assets", ec) &&
+      (std::filesystem::is_regular_file(base / "assets" / "default.xex", ec) ||
+       std::filesystem::is_regular_file(base / "assets" / "data" / "pak" / "qb.pak.xen", ec))) {
     return base / "assets";
   }
-  if (std::filesystem::is_directory(base / "data", ec)) {
+  if (std::filesystem::is_regular_file(base / "default.xex", ec) ||
+      std::filesystem::is_regular_file(base / "data" / "pak" / "qb.pak.xen", ec) ||
+      std::filesystem::is_directory(base / "data", ec)) {
     return base;
   }
   return base / "assets";
@@ -310,11 +328,15 @@ std::filesystem::path get_assets_directory() {
 
 std::filesystem::path get_mods_directory() {
   std::error_code ec;
+  auto base_mods = get_base_directory() / "mods";
+  if (std::filesystem::is_directory(base_mods, ec)) {
+    return base_mods;
+  }
   auto exe_mods = get_executable_directory() / "mods";
   if (std::filesystem::is_directory(exe_mods, ec)) {
     return exe_mods;
   }
-  return get_base_directory() / "mods";
+  return base_mods;
 }
 
 std::filesystem::path get_user_directory() {

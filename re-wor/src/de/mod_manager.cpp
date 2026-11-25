@@ -7,6 +7,7 @@
 #include <rex/system/xio.h>
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cstring>
 #include <fstream>
@@ -27,8 +28,9 @@ namespace {
 
 constexpr size_t kMaxRecentOpens = 400;
 
-// Carpetas de mods/ que NO son mods individuales (las usa el cargador antiguo).
-const std::set<std::string> kReservedFolders = {"data", "baked", "raw", "song", "_templates", "_cache"};
+// Carpetas de mods/ que NO son mods individuales (las usa el cargador antiguo o filtros categoricos).
+const std::set<std::string> kReservedFolders = {"data", "baked", "raw", "song", "songs", "character", "characters",
+                                                "venue", "venues", "_templates", "_cache"};
 
 std::string ToLower(std::string s) {
   std::transform(s.begin(), s.end(), s.begin(),
@@ -424,12 +426,32 @@ size_t ModManager::ApplyOverrides(const ResolveBaseFn& resolve_base) {
       const uint32_t count = Be32(&toc[4]);
       const uint32_t hdr = Be32(&toc[8]);
       int patched = 0;
+      std::vector<std::array<uint32_t, 5>> added;
       for (auto& r : injected_) {
-        if (!r.replaced) continue;
         std::string rel = ToLower(r.guest_path);
         if (rel.rfind("data\\", 0) == 0) rel = rel.substr(5);
         if (rel.rfind("compressed\\", 0) == 0) rel = rel.substr(11);
         const uint32_t key = QbKey(rel);
+        bool found = false;
+        for (uint32_t i = 0; i < count && hdr + (i + 1) * 0x14 <= toc.size(); ++i) {
+          if (Be32(&toc[hdr + i * 0x14]) == key) { found = true; break; }
+        }
+        // Zonas que no estan en la tabla (venues importados): el juego no sabe cuanto leer de ellas y
+        // las grandes (~30 MB) lo cierran al arrancar. Se anaden como las de WoR: sin comprimir
+        // (flags 0, tamano = tamano del archivo) o CHNK (flags 3, bloques, primer bloque).
+        if (!found && rel.rfind("zones\\", 0) == 0) {
+          uint32_t dec = 0, chunks = 0, first = 0, fsize = 0;
+          if (ScanChnk(r.host_path, &dec, &chunks, &first, &fsize)) {
+            added.push_back({key, dec, fsize, 0x30000u | (chunks & 0xFFFFu), first});
+          } else {
+            std::error_code fec;
+            const auto sz = static_cast<uint32_t>(std::filesystem::file_size(r.host_path, fec));
+            if (!fec && sz) added.push_back({key, sz, sz, 0u, 0u});
+          }
+          TRACE("[ModManager]   compress.toc: anade " << rel << " (" << (chunks ? "CHNK" : "sin comprimir") << ")");
+          continue;
+        }
+        if (!r.replaced) continue;
         for (uint32_t i = 0; i < count && hdr + (i + 1) * 0x14 <= toc.size(); ++i) {
           uint8_t* e = &toc[hdr + i * 0x14];
           if (Be32(e) != key) continue;
@@ -445,6 +467,20 @@ size_t ModManager::ApplyOverrides(const ResolveBaseFn& resolve_base) {
           }
           break;
         }
+      }
+      // Las entradas van ordenadas por clave (el juego busca en binario); hay sitio libre tras la ultima.
+      if (!added.empty() && hdr + (count + added.size()) * 0x14 <= toc.size()) {
+        std::vector<std::array<uint32_t, 5>> all;
+        for (uint32_t i = 0; i < count; ++i) {
+          const uint8_t* e = &toc[hdr + i * 0x14];
+          all.push_back({Be32(e), Be32(e + 4), Be32(e + 8), Be32(e + 12), Be32(e + 16)});
+        }
+        all.insert(all.end(), added.begin(), added.end());
+        std::sort(all.begin(), all.end(), [](const auto& a, const auto& b) { return a[0] < b[0]; });
+        for (size_t i = 0; i < all.size(); ++i)
+          for (int j = 0; j < 5; ++j) PutBe32(&toc[hdr + i * 0x14 + j * 4], all[i][j]);
+        PutBe32(&toc[4], static_cast<uint32_t>(all.size()));
+        patched += static_cast<int>(added.size());
       }
       if (patched) {
         auto cache = root_ / "_cache";

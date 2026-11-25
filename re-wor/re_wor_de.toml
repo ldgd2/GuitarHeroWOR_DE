@@ -14,7 +14,14 @@ target_refresh_rate = 144
 uncapped_fps = false
 
 [game]
+game_path = '.'
 language = 'es'
+
+[band]
+vocalist = 'GH_Rocker_Echo'
+drummer = 'GH_Rocker_Axel'
+bassist = 'GH_Rocker_Judy'
+guitarist = 'GH_Rocker_Johnny'
 
 [graphics]
 aniso = 0
@@ -34,7 +41,7 @@ particles = 0
 perf_detail = true
 pipeline_mode = 'emulated'
 post_fx = false
-preset = 0
+preset = 4
 refresh_hz = 120
 render_target_path = 'rtv'
 resolution = '1080p'
@@ -42,8 +49,8 @@ resolution_scale = 1
 saturation = 0.0
 sharpness = 0.34999999403953552
 show_fps = true
-texture_cache_mb = 512
-upscale = 'cas'
+texture_cache_mb = 1024
+upscale = 'bilinear'
 vignette = 0.0
 vsync = false
 window_mode = 2
@@ -51,7 +58,7 @@ window_mode = 2
 [hotkeys]
 achievements = 'F7'
 console = 'Backtick'
-debug_menu = 'F6'
+debug_menu = 'F9'
 fullscreen = 'F11'
 panel = 'F8'
 perf_overlay = 'F9'
@@ -95,7 +102,7 @@ keyboard_guitar_subtype = 6
 
     [[input.players]]
     instrument = 'guitar'
-    keyboard = '\\?\HID#VID_2A7A&PID_9597&MI_00#7&1373f174&0&0000#{884b96c3-56ef-11d1-bc8c-00a0c91405dd}'
+    keyboard = '\\?\HID#VID_2A7A&PID_9597&MI_00#7&34149fa9&0&0000#{884b96c3-56ef-11d1-bc8c-00a0c91405dd}'
     keyboard_name = 'CASUE USB KB'
     mic = ''
     mic_gain = 1.0
@@ -124,12 +131,12 @@ keyboard_guitar_subtype = 6
         nav_right = 'Right'
         orange = 'F5'
         red = 'F2'
-        star_power = 'Numpad8'
-        start = 'Return'
-        strum_down = 'Numpad2'
-        strum_up = 'Numpad1'
-        tilt = 'Backspace'
-        whammy = 'Numpad0'
+        star_power = 'Numpad4,Left,Space'
+        start = 'Return,Escape'
+        strum_down = 'Down,Numpad2'
+        strum_up = 'Up,Numpad1'
+        tilt = 'Right,Backspace'
+        whammy = 'Numpad0,RightCtrl'
         yellow = 'F3'
 
         [input.players.pad_keys]
@@ -147,12 +154,12 @@ keyboard_guitar_subtype = 6
         y = 'Y'
 
     [[input.players]]
-    instrument = 'vocals'
+    instrument = 'guitar'
     keyboard = ''
     keyboard_name = ''
-    mic = '{0.0.1.00000000}.{eb22126f-017e-4948-8576-230c31d210ea}'
+    mic = ''
     mic_gain = 1.0
-    mic_name = 'Varios micrófonos (Intel® Smart Sound Technology for Digital Microphones)'
+    mic_name = ''
     pad = ''
     pad_name = ''
 
@@ -173,15 +180,15 @@ keyboard_guitar_subtype = 6
         [input.players.guitar_keys]
         blue = 'F4'
         green = 'F1'
-        nav_left = 'Left'
-        nav_right = 'Right'
+        nav_left = ''
+        nav_right = ''
         orange = 'F5'
         red = 'F2'
-        star_power = 'Numpad8'
+        star_power = 'Left'
         start = 'Return'
         strum_down = 'Down'
         strum_up = 'Up'
-        tilt = 'Backspace'
+        tilt = 'Right'
         whammy = 'Numpad0'
         yellow = 'F3'
 

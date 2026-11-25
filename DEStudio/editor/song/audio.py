@@ -94,6 +94,50 @@ def _decoded(song_id: str) -> dict:
         return _MEM["data"]
     files = _music_files(song_id)
     if not files:
+        # Intentar pistas sueltas de audio (stems mp3/wav/ogg/flac de Moises) en data/music
+        p = song_path(song_id)
+        music_dir = p.parent.parent / "music"
+        loose = {}
+        if music_dir.is_dir():
+            for f in music_dir.iterdir():
+                stem_name = f.stem.lower()
+                for g in ("guitar", "bass", "drums", "vocal", "vocals"):
+                    if g in stem_name:
+                        role = "vocals" if g in ("vocal", "vocals") else g
+                        loose[role] = f
+        if loose:
+            out = {}
+            import shutil
+            import subprocess
+            ff_bin = paths.ROOT / "tools" / "ghsdk" / "node_modules" / "ffmpeg-static" / "ffmpeg.exe"
+            ff_path = str(ff_bin) if ff_bin.is_file() else (shutil.which("ffmpeg") or "")
+            for role, f in loose.items():
+                decoded = False
+                if f.suffix.lower() not in (".m4a", ".aac"):
+                    try:
+                        snd = miniaudio.decode_file(str(f), output_format=miniaudio.SampleFormat.SIGNED16, nchannels=2, sample_rate=48000)
+                        out[role] = np.frombuffer(snd.samples, dtype=np.int16).reshape(-1, 2)
+                        decoded = True
+                    except Exception:
+                        pass
+                if not decoded and ff_path:
+                    try:
+                        cmd = [ff_path, "-y", "-i", str(f), "-ar", "48000", "-ac", "2", "-f", "s16le", "-"]
+                        proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=True)
+                        out[role] = np.frombuffer(proc.stdout, dtype=np.int16).reshape(-1, 2)
+                        decoded = True
+                    except Exception as ex:
+                        print(f"[Audio] Error al decodificar stem con ffmpeg {role}: {ex}")
+                if not decoded:
+                    try:
+                        snd = miniaudio.decode_file(str(f), output_format=miniaudio.SampleFormat.SIGNED16, nchannels=2, sample_rate=48000)
+                        out[role] = np.frombuffer(snd.samples, dtype=np.int16).reshape(-1, 2)
+                    except Exception as ex:
+                        print(f"[Audio] Error al decodificar stem {role}: {ex}")
+            if out:
+                _MEM.clear()
+                _MEM.update(key=key, data=out)
+                return out
         raise ValueError("no se encontraron los archivos de audio de la cancion")
     streams = {k: _streams(f) for k, f in files.items()}
     if all(v is None for v in streams.values()):

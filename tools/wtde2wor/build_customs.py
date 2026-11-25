@@ -25,7 +25,7 @@ import zlib
 from pathlib import Path
 
 from fsb_crypto import load_key_table, wor_decrypt, wor_encrypt, wt_decrypt_file
-from qb_io import QbArray, QbFile, QbStruct
+from qb_io import QbArray, QbFile, QbItem, QbMember, QbStruct
 from wor_pak import chnk, dechnk, read_pak, write_pak
 from wor_song import build_replacement_pak
 from wt_song import find_songs, load_chart
@@ -166,6 +166,60 @@ def _pak_index(pak: bytes):
     return out
 
 
+def pak_base(out: Path, assets: Path, rel: str) -> Path:
+    """Carpeta raiz (con data/) de la que partir para parchear data/pak/<rel>.
+
+    Si el mod ya tiene ese archivo se parte del mod, no del juego base: las canciones que metio otra
+    herramienta (build_customs, convert_ghwt) o una ejecucion anterior siguen en la lista, en el mismo orden.
+    Partir del juego base las quitaria de gh6_songlist, y si esa lista cambia la partida queda corrupta."""
+    return out if (out / "data" / "pak" / rel).exists() else assets
+
+
+def song_list(root: Path, list_key: int = K_LIST) -> list[int]:
+    """Claves de gh6_songlist en <root>/data/pak/qb.pab.xen, en orden."""
+    pak = _load(root / "data" / "pak" / "qb.pak.xen")
+    pab = _load(root / "data" / "pak" / "qb.pab.xen")
+    for f in _pak_index(pak)[:-1]:
+        data = pab[f[1]:f[1] + f[2]]
+        if list_key.to_bytes(4, "big") in data:
+            q = QbFile(data)
+            it = q.find(list_key)
+            if it is not None:
+                return list(it.value.values) if it.value.elem != "empty" else []
+    return []
+
+
+def backup_save(root: Path, motivo: str) -> Path | None:
+    """Copia re-wor/user (la partida) a re-wor/user_backups/<fecha>_<motivo> antes de cambiar la lista."""
+    import shutil
+    import time
+    user = root / "re-wor" / "user"
+    if not user.is_dir():
+        return None
+    dst = root / "re-wor" / "user_backups" / f"{time.strftime('%Y%m%d_%H%M%S')}_{motivo}"
+    shutil.copytree(user, dst)
+    return dst
+
+
+def guard_song_list(root: Path, base: Path, names: list[str], motivo: str) -> None:
+    """Si van a entrar canciones nuevas en gh6_songlist, guarda antes una copia de la partida."""
+    have = set(song_list(base))
+    nuevas = [n for n in names if qbkey(n) not in have]
+    if not nuevas:
+        return
+    dst = backup_save(root, motivo)
+    if dst:
+        print(f"{len(nuevas)} cancion(es) nuevas en la lista: copia de la partida en {dst}")
+
+
+def write_mod_toml(out: Path) -> None:
+    """mod.toml comun: este mod lo escriben build_customs (customs) y convert_ghwt (GHWT) a la vez."""
+    (out / "mod.toml").write_text(
+        'name = "Canciones importadas (GHWT y customs)"\nauthor = "wtde2wor"\nversion = "2"\ntype = "song"\n'
+        'description = "Canciones de GHWT y customs de GHWT:DE convertidas como canciones nuevas"\n',
+        encoding="utf-8")
+
+
 def patch_qb_pab(assets: Path, new_entries: list[QbStruct], names: list[str],
                  props_key: int = K_PROPS, list_key: int = K_LIST) -> tuple[bytes, bytes]:
     pak = bytearray(_load(assets / "data" / "pak" / "qb.pak.xen"))
@@ -209,6 +263,381 @@ def patch_qb_pab(assets: Path, new_entries: list[QbStruct], names: list[str],
         if j != i and f[1] >= end_old and f[0] != 0x2CB3EF3B:
             struct.pack_into(">I", pak, j * 32 + 4, f[1] + delta)
     return bytes(pak), bytes(out)
+
+
+def _replace_qb(pak: bytearray, pab: bytes, idx, i: int, new_data: bytes) -> bytes:
+    """Sustituye el QB i de qb.pab moviendo los siguientes un multiplo de 0x1000 (como patch_qb_pab)."""
+    old_off, old_size = idx[i][1], idx[i][2]
+    end_old = old_off + old_size
+    end_new = old_off + len(new_data)
+    delta = (max(0, end_new - end_old) + 0xFFF) & ~0xFFF
+    out = bytearray(pab[:old_off]) + new_data
+    out += bytes(end_old + delta - len(out)) if end_old + delta > len(out) else b""
+    out = out[:end_old + delta]
+    out += pab[end_old:]
+    struct.pack_into(">I", pak, i * 32 + 8, len(new_data))
+    for j, f in enumerate(idx):
+        # la fila .last tambien: su offset es el final de los datos y el motor lo usa como tamano del qb.pab
+        if j != i and f[1] >= end_old:
+            struct.pack_into(">I", pak, j * 32 + 4, f[1] + delta)
+    return bytes(out)
+
+
+def repack_qb(pak: bytes, pab: bytes) -> tuple[bytes, bytes]:
+    """Reempaqueta qb.pab como el disco: cada QB seguido, alineado a 32, la fila .last en el final de los datos
+    y el archivo completado a 0x1000. Quita los huecos que dejan los parches (_replace_qb mueve en 0x1000)."""
+    pak = bytearray(pak)
+    idx = _pak_index(pak)
+    order = sorted(range(len(idx) - 1), key=lambda j: idx[j][1])
+    out = bytearray()
+    for j in order:
+        f = idx[j]
+        out += bytes((-len(out)) % 32)
+        struct.pack_into(">I", pak, j * 32 + 4, len(out))
+        out += pab[f[1]:f[1] + f[2]]
+    out += bytes((-len(out)) % 32)
+    last = len(idx) - 1
+    if idx[last][0] != 0x2CB3EF3B:
+        raise RuntimeError("qb.pak sin fila .last")
+    struct.pack_into(">I", pak, last * 32 + 4, len(out))
+    out += bytes([0xAB]) * 4 + bytes(12)           # cola de la fila .last, como en el disco
+    out += bytes([0xAB]) * ((-len(out)) % 0x1000)
+    return bytes(pak), bytes(out)
+
+
+K_GHZONES = qbkey("GHZones")
+K_DOWNLOAD_ZONES = qbkey("Download_Zones")
+
+
+def patch_download_zones(root: Path, zones: list[str]) -> tuple[bytes, bytes]:
+    """Pone las zonas importadas en Download_Zones (qb.pab de <root>).
+
+    GHZones incluye $Download_Zones y el motor lo lee al arrancar (memory_create_zone_maps), antes que los
+    scripts de re-wor: es la unica forma de que el mapa "zones" de PakMan abra zones/<zona>.pak.xen sin
+    rehacerlo en marcha (eso crashea si hay un escenario cargado). Cada zona copia la entrada de Z_Studio
+    con $Z_NoBudget_Zone_Params, como Z_GH6Intro: con presupuesto, 15 zonas mas ya cierran el juego al arrancar. Reemplaza el contenido entero: es idempotente."""
+    import copy as _copy
+    from qb_io import QbMember, QbStruct
+    pak = bytearray(_load(root / "data" / "pak" / "qb.pak.xen"))
+    pab = _load(root / "data" / "pak" / "qb.pab.xen")
+    idx = _pak_index(pak)
+    tmpl = target = None
+    for i, f in enumerate(idx[:-1]):
+        data = pab[f[1]:f[1] + f[2]]
+        if K_GHZONES.to_bytes(4, "big") in data and tmpl is None:
+            it = QbFile(data).find(K_GHZONES)
+            if it is not None:
+                tmpl = next(m.value for m in it.value.members if m.name == qbkey("Z_Studio"))
+        if K_DOWNLOAD_ZONES.to_bytes(4, "big") in data and target is None:
+            q = QbFile(data)
+            if q.find(K_DOWNLOAD_ZONES) is not None:
+                target = (i, q)
+    if tmpl is None or target is None:
+        raise RuntimeError("no se encontraron GHZones/Download_Zones en qb.pab")
+    i, q = target
+    members = []
+    for z in zones:
+        st = _copy.deepcopy(tmpl)
+        for m in st.members:
+            if m.kind == "string":
+                m.value = z.encode()
+            elif m.kind == "qbkey_s":   # $Common_GH_Zone_Params -> $Z_NoBudget_Zone_Params (como Z_GH6Intro):
+                m.value = qbkey("Z_NoBudget_Zone_Params")   # con presupuesto, cada zona reserva memoria al arrancar
+        members.append(QbMember("struct", qbkey(z), st))
+    q.find(K_DOWNLOAD_ZONES).value = QbStruct(members)
+    new_pab = _replace_qb(pak, pab, idx, i, q.build())   # actualiza pak (tamanos/offsets)
+    return bytes(pak), new_pab
+
+
+K_PROFILES_LOCKED = qbkey("Preset_Musician_Profiles_Locked")
+K_PROFILES_GHROCKERS = qbkey("Preset_Musician_Profiles_GHRockers")
+
+
+def patch_locked_profiles(pak: bytes, pab: bytes, profiles: list[dict], drop: set[int],
+                          assets: Path) -> tuple[bytes, bytes]:
+    """Anade personajes importados a Preset_Musician_Profiles_Locked (qb.pab).
+
+    El juego registra sus perfiles al arrancar (register_initial_character_profiles), antes que los scripts
+    de re-wor; registrarlos despues no sirve (CharacterProfileRegister guarda un puntero al perfil o lo
+    empaqueta sin allowed_parts) y la lista de rockeros no los muestra. "Locked" es de tipo constante: no va
+    a la partida. Cada perfil copia la ficha de un rocker masculino o femenino de WoR (instrumentos, mic...)
+    con su cuerpo (CAS_Full_Body). profiles: [{id, name, female, desc_id}]. drop: claves de nombre que se
+    quitan antes (importados de una ejecucion anterior): es idempotente."""
+    import copy as _copy
+    from qb_io import QbMember, QbStruct
+    pak = bytearray(pak)
+    idx = _pak_index(pak)
+    tmpl = {}
+    target = None
+    for i, f in enumerate(idx[:-1]):
+        data = pab[f[1]:f[1] + f[2]]
+        if K_PROFILES_GHROCKERS.to_bytes(4, "big") in data and not tmpl:
+            it = QbFile(data).find(K_PROFILES_GHROCKERS)
+            if it is not None:
+                for st in it.value.values:
+                    n = st.get(qbkey("name"))
+                    if n == qbkey("GH_Rocker_Johnny"):
+                        tmpl[0] = st
+                    elif n == qbkey("GH_Rocker_Judy"):
+                        tmpl[1] = st
+        if K_PROFILES_LOCKED.to_bytes(4, "big") in data and target is None:
+            q = QbFile(data)
+            if q.find(K_PROFILES_LOCKED) is not None:
+                target = (i, q)
+    if len(tmpl) < 2 or target is None:
+        raise RuntimeError("no se encontraron los perfiles de WoR en qb.pab")
+    i, q = target
+    arr = q.find(K_PROFILES_LOCKED).value
+    arr.values = [st for st in arr.values if st.get(qbkey("name")) not in drop]
+    extra = {qbkey(imported_profiles_array(k)) for k in range(MAX_IMPORTED_ARRAYS)}
+    q.items = [it for it in q.items if it.name not in extra]
+    new_values = []
+    for pr in profiles:
+        st = _copy.deepcopy(tmpl[1 if pr["female"] else 0])
+        for m in st.members:
+            if m.name == qbkey("name"):
+                m.value = qbkey(pr["id"])
+            elif m.name == qbkey("appearance"):
+                for a in m.value.members:
+                    if a.name == qbkey("CAS_Full_Body"):
+                        for x in a.value.members:
+                            if x.name == qbkey("desc_id"):
+                                x.value = qbkey(pr["desc_id"])
+        # no_random_pick: la banda de fondo (modo demo) y los huecos al azar no eligen importados
+        st.members.append(QbMember("qbkey", 0, qbkey("no_random_pick")))
+        new_values.append(st)
+    # CharacterProfileRegister copia cada tabla a un bufer fijo de 64 perfiles en la pila, sin comprobar el
+    # limite: con mas, pisa la pila y el juego se cierra al arrancar (sub_821CF258). Locked ya trae 54, asi que
+    # los importados van en tablas propias de hasta 64 que register_initial_character_profiles registra aparte.
+    names = []
+    for k in range(0, len(new_values), PROFILES_PER_REGISTER):
+        if len(names) == MAX_IMPORTED_ARRAYS:
+            raise RuntimeError(f"demasiados personajes importados (maximo {MAX_IMPORTED_ARRAYS * PROFILES_PER_REGISTER})")
+        names.append(imported_profiles_array(len(names)))
+        q.items.append(QbItem("array", qbkey(names[-1]), QbArray(arr.elem, new_values[k:k + PROFILES_PER_REGISTER])))
+    pab = _replace_qb(pak, pab, idx, i, q.build())
+    return _patch_profile_register(bytes(pak), pab, names, assets)
+
+
+PROFILES_PER_REGISTER = 64
+MAX_IMPORTED_ARRAYS = 8
+K_REGISTER_INITIAL = qbkey("register_initial_character_profiles")
+
+
+def imported_profiles_array(k: int) -> str:
+    return f"Preset_Musician_Profiles_re_imp_{k}"
+
+
+def _script_tokens(code: bytes) -> list[tuple[int, int]]:
+    """(posicion, opcode) de cada token de un script QB de WoR."""
+    toks = []
+    i = 0
+    while i < len(code):
+        o = code[i]
+        toks.append((i, o))
+        i += 1
+        if o in (0x16, 0x17, 0x1A, 0x4E):
+            i += 4
+        elif o in (0x1B, 0x4C):
+            i += 4 + struct.unpack_from("<I", code, i)[0]
+        elif o == 0x1E:
+            i += 12
+        elif o == 0x1F:
+            i += 8
+        elif o in (0x47, 0x48, 0x49):
+            i += 2
+        elif o == 0x27:
+            i += 4
+        elif o == 0x4A:
+            n = struct.unpack_from("<H", code, i)[0]
+            i = ((i + 2 + 3) & ~3) + n
+        elif o == 0x40:
+            n = struct.unpack_from("<I", code, i)[0]
+            i += 4 + n * 6
+    return toks
+
+
+def _lzss(src: bytes, outlen: int) -> bytes:
+    win = bytearray(4096)
+    r, out, i, flags = 4078, bytearray(), 0, 0
+    while i < len(src) and len(out) < outlen:
+        flags >>= 1
+        if not flags & 0x100:
+            flags = src[i] | 0xFF00
+            i += 1
+        if flags & 1:
+            c = src[i]
+            i += 1
+            out.append(c)
+            win[r] = c
+            r = (r + 1) & 4095
+        else:
+            a, b = src[i], src[i + 1]
+            i += 2
+            pos, ln = a | ((b & 0xF0) << 4), (b & 0x0F) + 3
+            for k in range(ln):
+                c = win[(pos + k) & 4095]
+                out.append(c)
+                win[r] = c
+                r = (r + 1) & 4095
+    return bytes(out)
+
+
+def _patch_profile_register(pak: bytes, pab: bytes, names: list[str], assets: Path) -> tuple[bytes, bytes]:
+    """register_initial_character_profiles registra tambien las tablas `names` (como Locked: constante,
+    categoria locked) y las suma al total de perfiles (CharacterProfileInit). Parte siempre del script del
+    juego base, asi que es idempotente."""
+    pak = bytearray(pak)
+    idx = _pak_index(pak)
+    base_pak = _load(assets / "data" / "pak" / "qb.pak.xen")
+    base_pab = _load(assets / "data" / "pak" / "qb.pab.xen")
+    pat = K_REGISTER_INITIAL.to_bytes(4, "big")
+    found = None
+    for i, f in enumerate(_pak_index(base_pak)[:-1]):
+        data = base_pab[f[1]:f[1] + f[2]]
+        if pat in data:
+            it = QbFile(data).find(K_REGISTER_INITIAL)
+            if it is not None:
+                found = (f[4], it.value)
+                break
+    if found is None:
+        raise RuntimeError("register_initial_character_profiles no esta en el qb.pab del juego")
+    crc, dec, comp = struct.unpack_from(">III", found[1], 0)
+    code = bytearray(found[1][12:12 + comp] if dec == comp else _lzss(found[1][12:12 + comp], dec))
+    if names:
+        locked = K_PROFILES_LOCKED.to_bytes(4, "big")
+        toks = _script_tokens(code)
+        lines = [k for k, (_, o) in enumerate(toks) if o == 0x01] + [len(toks)]
+        starts = [toks[k][0] if k < len(toks) else len(code) for k in lines]
+        blocks = []   # (inicio, fin) de las lineas con Locked: GetArraySize (+ la suma siguiente) y el registro
+        for a, b, nxt in zip(starts, starts[1:], starts[2:] + [len(code)]):
+            seg = bytes(code[a:b])
+            if locked in seg:
+                getsize = qbkey("GetArraySize").to_bytes(4, "little") in seg
+                blocks.append((a, nxt if getsize else b))
+        if len(blocks) != 2:
+            raise RuntimeError(f"register_initial_character_profiles: {len(blocks)} lineas con Locked (se esperaban 2)")
+        jumps = [(p, o) for p, o in _script_tokens(code) if o in (0x47, 0x48, 0x49, 0x27)]
+        for a, b in reversed(blocks):
+            seg = bytes(code[a:b])
+            ins = bytearray(b"" * ((-len(seg)) % 4))   # lineas vacias: la copia queda con la misma alineacion
+            for n in names:
+                ins += seg.replace(locked, qbkey(n).to_bytes(4, "big"))
+            for p, o in jumps:
+                if o == 0x27:
+                    if p < b <= p + 1 + struct.unpack_from("<H", code, p + 1)[0]:
+                        raise RuntimeError("register_initial_character_profiles: elseif sobre la insercion")
+                    continue
+                off = struct.unpack_from("<H", code, p + 1)[0]
+                if p < b <= p + 1 + off:
+                    struct.pack_into("<H", code, p + 1, off + len(ins))
+            code[b:b] = ins
+    value = struct.pack(">III", crc, len(code), len(code)) + bytes(code) + bytes((-len(code)) % 4)
+    for i, f in enumerate(idx[:-1]):
+        data = pab[f[1]:f[1] + f[2]]
+        if f[4] == found[0] and pat in data:
+            q = QbFile(data)
+            it = q.find(K_REGISTER_INITIAL)
+            if it is not None:
+                it.value = value
+                pab = _replace_qb(pak, pab, idx, i, q.build())
+                return bytes(pak), pab
+    raise RuntimeError("register_initial_character_profiles no esta en el qb.pab del mod")
+
+
+K_CAS_FULL_BODY = qbkey("CAS_Full_Body")
+
+
+def patch_full_bodies(pak: bytes, pab: bytes, bodies: list[dict], drop: set[int]) -> tuple[bytes, bytes]:
+    """Anade cuerpos importados a CAS_Full_Body (qb.pab). Como los perfiles, el juego lee esa tabla al
+    arrancar: un cuerpo anadido despues con Change no se dibuja (personaje invisible). Cada cuerpo copia la
+    entrada de un cuerpo de WoR de malla unica (Skeleton / BoneMan_Female) con su desc_id y su malla.
+    bodies: [{desc_id, mesh, female}]. drop: desc_id que se quitan antes (idempotente)."""
+    import copy as _copy
+    pak = bytearray(pak)
+    idx = _pak_index(pak)
+    for i, f in enumerate(idx[:-1]):
+        data = pab[f[1]:f[1] + f[2]]
+        if K_CAS_FULL_BODY.to_bytes(4, "big") not in data:
+            continue
+        try:
+            q = QbFile(data)
+            it = q.find(K_CAS_FULL_BODY)
+        except Exception:
+            continue
+        if it is None or not hasattr(it.value, "values"):
+            continue
+        arr = it.value
+        tmpl = {}
+        by_desc = {st.get(qbkey("desc_id")): st for st in arr.values}
+        for st in arr.values:
+            d = st.get(qbkey("desc_id"))
+            if d == qbkey("Skeleton"):
+                tmpl[0] = st
+            elif d == qbkey("BoneMan_Female"):
+                tmpl[1] = st
+        if len(tmpl) < 2:
+            continue
+        arr.values = [st for st in arr.values if st.get(qbkey("desc_id")) not in drop]
+        for b in bodies:
+            if b.get("reuse"):   # ocupa la entrada de un cuerpo existente (mismo desc_id y posicion)
+                pos = next(j for j, st in enumerate(arr.values) if st.get(qbkey("desc_id")) == qbkey(b["reuse"]))
+                st = _copy.deepcopy(tmpl[1 if b["female"] else 0])
+                for m in st.members:
+                    if m.name == qbkey("desc_id"):
+                        m.value = qbkey(b["reuse"])
+                    elif m.name == qbkey("mesh"):
+                        m.value = qbkey(b["mesh"].replace("/", "\\"))   # el juego guarda la ruta con barras invertidas
+                arr.values[pos] = st
+                continue
+            src = by_desc.get(qbkey(b["template"])) if b.get("template") else None
+            st = _copy.deepcopy(src if src is not None else tmpl[1 if b["female"] else 0])
+            path_key = lambda x: qbkey(x.replace("/", "\\"))
+            for m in st.members:
+                if b.get("skeleton") and m.name == qbkey("skeleton_id"):
+                    m.value = qbkey(b["skeleton_id"])     # nombre propio: solo se usa en CAS_Full_Body
+                elif b.get("skeleton") and m.name == qbkey("body_skeleton"):
+                    m.value = path_key(b["skeleton"])
+                elif b.get("skeleton") and m.name == qbkey("body_skeleton2"):
+                    m.value = path_key(b["skeleton2"])
+                elif m.name == qbkey("desc_id"):
+                    m.value = qbkey(b["desc_id"])
+                elif m.name == qbkey("mesh"):
+                    m.value = qbkey(b["mesh"].replace("/", "\\"))   # el juego guarda la ruta con barras invertidas
+            arr.values.append(st)
+        new_pab = _replace_qb(pak, pab, idx, i, q.build())
+        return bytes(pak), new_pab
+    raise RuntimeError("no se encontro CAS_Full_Body en qb.pab")
+
+
+K_COMPRESSION_16 = qbkey("WriteToBuffer_CompressionLookupTable_16")
+
+
+def patch_compression_table(pak: bytes, pab: bytes, names: list[str], drop: set[int]) -> tuple[bytes, bytes]:
+    """Anade claves a WriteToBuffer_CompressionLookupTable_16 (qb.pab). El juego guarda el aspecto de cada
+    personaje (partida, banda) como indices de esa tabla: un desc_id de CAS que no este en ella no se puede
+    escribir y el juego se cierra en cuanto carga al personaje. Se anaden al final para no mover los indices
+    que ya usa la partida; drop: claves anadidas por una ejecucion anterior (se quitan antes)."""
+    pak = bytearray(pak)
+    idx = _pak_index(pak)
+    for i, f in enumerate(idx[:-1]):
+        data = pab[f[1]:f[1] + f[2]]
+        if K_COMPRESSION_16.to_bytes(4, "big") not in data:
+            continue
+        q = QbFile(data)
+        it = q.find(K_COMPRESSION_16)
+        if it is None:
+            continue
+        vals = [v for v in it.value.values if v not in drop]
+        for n in names:
+            if qbkey(n) not in vals:
+                vals.append(qbkey(n))
+        if len(vals) > 0xFFFF:
+            raise RuntimeError("WriteToBuffer_CompressionLookupTable_16 llena")
+        it.value.values = vals
+        new_pab = _replace_qb(pak, pab, idx, i, q.build())
+        return bytes(pak), new_pab
+    raise RuntimeError("no se encontro WriteToBuffer_CompressionLookupTable_16 en qb.pab")
 
 
 # --------------------------------------------------------------------------- textos (qs)
@@ -390,20 +819,21 @@ def main(argv=None) -> int:
             entries.pop()
             names.pop()
             del qs_lines[-2:]
-    qb_pak, qb_pab = patch_qb_pab(assets, entries, names)
+    # se parte de lo que ya tiene el mod (canciones de GHWT de convert_ghwt, customs anteriores): nunca se
+    # quita ni se reordena nada de gh6_songlist
+    qb_base = pak_base(out, assets, "qb.pab.xen")
+    guard_song_list(root, qb_base, names, "customs")
+    qb_pak, qb_pab = patch_qb_pab(qb_base, entries, names)
     (out / "data" / "pak").mkdir(parents=True, exist_ok=True)
     (out / "data" / "pak" / "qb.pak.xen").write_bytes(chnk(qb_pak))
     (out / "data" / "pak" / "qb.pab.xen").write_bytes(chnk(qb_pab))
     # songstat.pak NO se toca: anadir entradas .stat hace crashear al entrar a quickplay.
     (out / "data" / "pak" / "songstat.pak.xen").unlink(missing_ok=True)
     for f in QS_FILES:
-        p = assets / "data" / "pak" / f
+        p = pak_base(out, assets, f) / "data" / "pak" / f
         if p.exists():
             (out / "data" / "pak" / f).write_bytes(patch_qs(p, qs_lines))
-    (out / "mod.toml").write_text(
-        'name = "Canciones custom (WTDE)"\nauthor = "wtde2wor"\nversion = "1"\ntype = "song"\n'
-        'description = "Canciones de GHWT:DE convertidas automaticamente como canciones nuevas"\n',
-        encoding="utf-8")
+    write_mod_toml(out)
     state_path.write_text(json.dumps(state, indent=1))
     print(f"{len(names)} cancion(es) custom en {out}")
     print("\n".join(report))

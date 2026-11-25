@@ -245,6 +245,7 @@ void KeyboardGuitarDriver::ReloadBindings() {
     Player& pl = players_[i];
     const auto& c = players[i];
     pl.keyboard = c.keyboard;
+    pl.keyboard_name = c.keyboard_name;
     pl.has_mic = !c.mic.empty();
     switch (re_wor::de::InstrumentFromId(c.instrument)) {
       case Instrument::kBass: pl.mode = Mode::kGuitar; pl.subtype = 11; break;   // GUITAR_BASS
@@ -377,13 +378,15 @@ void KeyboardGuitarDriver::ApplyKeyLocked(KeyState& keys, uint16_t vk, bool down
 // ningun otro jugador lo tiene asignado.
 bool KeyboardGuitarDriver::PlayerUsesKeyboardLocked(int player, uint32_t kb) {
   const std::string& rule = players_[player].keyboard;
-  if (rule.empty()) return false;
+  const std::string& name = players_[player].keyboard_name;
+  if (rule.empty() && name.empty()) return false;
   if (rule == "**") return true;
   auto it = path_by_kb_.find(kb);
   const std::string path = it != path_by_kb_.end() ? it->second : std::string();
-  if (rule != "*") return !path.empty() && rule == path;
+  if (path.empty()) return false;
+  if (rule != "*") return KeyboardsMatch(rule, path, name);
   for (int i = 0; i < kPlayers; i++) {
-    if (i != player && !path.empty() && players_[i].keyboard == path) return false;
+    if (i != player && KeyboardsMatch(players_[i].keyboard, path, players_[i].keyboard_name)) return false;
   }
   for (int i = 0; i < player; i++) {
     if (players_[i].keyboard == "*") return false;

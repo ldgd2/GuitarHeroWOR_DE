@@ -6,6 +6,7 @@
 #   setup.bat -ConMovil                ademas instala Flutter + Android Studio y compila la app de la camara del movil
 #   setup.bat -SinCompilar             solo instala dependencias, sin compilar el juego
 #   setup.bat -GuardarParchesSDK       copia tus cambios en re-wor\thirdparty\rexglue-sdk a re-wor\patches (para subirlos)
+#                                      y avisa si re-wor\generated tiene ediciones a mano (tools\setup\guardar_cambios.py)
 #
 # Que hace, en orden:
 #   1. Herramientas (con winget): Git, Python 3.14, Node.js LTS, CMake, LLVM/Clang, Visual Studio 2022 Build Tools (C++ y Windows SDK)
@@ -76,18 +77,13 @@ function Run($what, [scriptblock]$sb) {
 
 # ---- solo guardar los cambios del SDK -----------------------------------------------------------------------------
 if ($GuardarParchesSDK) {
-    Paso "Guardando tus cambios de rexglue-sdk en re-wor\patches\rexglue-sdk"
-    if (-not (Test-Path (Join-Path $RexDir ".git"))) { Falla "re-wor\thirdparty\rexglue-sdk no es un clon de git (setup.bat lo clona asi)." }
-    $files = @(git -C $RexDir diff --name-only --ignore-submodules HEAD) + @(git -C $RexDir ls-files --others --exclude-standard)
-    $files = $files | Where-Object { $_ -and -not $_.StartsWith("thirdparty/") -and -not $_.StartsWith("out/") }
-    foreach ($f in $files) {
-        $dst = Join-Path $RexPatch $f
-        New-Item -ItemType Directory -Force (Split-Path $dst) | Out-Null
-        Copy-Item (Join-Path $RexDir $f) $dst -Force
-        Info $f
-    }
-    Ok "$(@($files).Count) archivos. Ahora haz commit de re-wor\patches."
-    exit 0
+    # compara con el SDK original (no hace falta que tu copia sea un clon de git) y comprueba que
+    # re-wor\generated no tenga ediciones a mano (esas se pierden al clonar)
+    Paso "Guardando tus cambios de rexglue-sdk en re-wor\patches\rexglue-sdk y comprobando re-wor\generated"
+    $py = if (Existe "py") { "py" } elseif (Existe "python") { "python" } else { $null }
+    if (-not $py) { Falla "Falta Python 3 (ejecuta setup.bat sin opciones para instalarlo)." }
+    & $py (Join-Path $Root "tools\setup\guardar_cambios.py")
+    exit $LASTEXITCODE
 }
 
 Write-Host "GuitarHeroWOR_DE - preparando este PC" -ForegroundColor Cyan

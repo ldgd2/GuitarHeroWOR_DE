@@ -117,7 +117,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def serve(port: int) -> ThreadingHTTPServer:
-    from . import routes_assets, routes_band, routes_capture, routes_song, routes_stage, routes_system, routes_ui, routes_files  # noqa: F401  (registran rutas)
+    from . import routes_assets, routes_band, routes_capture, routes_chart, routes_song, routes_stage, routes_system, routes_ui, routes_files  # noqa: F401  (registran rutas)
     # sin SO_REUSEADDR: en Windows deja que DOS servidores escuchen en el mismo puerto y el navegador acaba hablando
     # con el viejo. Asi, si el editor ya esta abierto, este falla y lo dice.
     class Server(ThreadingHTTPServer):
