@@ -13,7 +13,8 @@ import { mon, onFrame, progCam, setMonitorSplit } from './scene.js';
 import { revealTimes, splitParams, stripCfg, stripRect, stripShot, stripTime } from '../camera/split.js';
 import { nodePos, nodeQuat } from './venue.js';
 import { applyStageCam, stageCamFor } from './stagecams.js';
-import { shotAt, worldPose } from '../camera/shots.js';
+import { shotAt, shotLabel, worldPose } from '../camera/shots.js';
+import { CAM_LIVE } from './props.js';
 import { PRESETS } from '../camera/presets.js';
 import { applyFx, shakeOf } from './fx.js';
 
@@ -63,25 +64,37 @@ onFrame(() => {
   // 1. tomas del editor (se compilan como clip + camara propia): mandan sobre todo lo demas
   const sh = shotAt(S.t);
   lastFx = applyFx(sh, S.t);
+  // camaras colocadas que se estan viendo (la vista 3D las pinta de rojo)
+  CAM_LIVE.clear();
+  if (sh?.preset === 'prop') CAM_LIVE.add(sh.cam);
+  const sp = lastFx?.split?.e;
+  if (sp) (sp.strips || []).forEach(c => { if (c?.cam === 'prop') CAM_LIVE.add(c.prop); });
   if (sh) {
     const W = worldPose(sh, S.t);
     progCam.position.copy(W.p); progCam.quaternion.copy(W.q);
     progCam.fov = THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(W.fov) / 2) / asp0));
-    $('monInfo').innerHTML = `Toma ${sh.id} &middot; ${PRESETS[sh.preset]?.label || sh.preset} &middot; ${ROLE_ES[sh.role]} &middot; FOV ${W.fov.toFixed(0)}&deg;`;
+    $('monInfo').innerHTML = `Toma ${sh.id} &middot; ${shotLabel(sh)}${sh.preset === 'prop' ? '' : ' &middot; ' + ROLE_ES[sh.role]} &middot; FOV ${W.fov.toFixed(0)}&deg;`;
     return;
   }
-  const t = S.t, mc = cutAt(S.proj.cameras.moment, t), ac = cutAt(S.proj.cameras.auto, t);
+  $('monInfo').innerHTML = placeGameCam(S.t).info;
+});
+
+// Camara que pone el JUEGO en t (sin tomas del editor): clip de la pista de momento, plano del escenario o plano
+// general. Coloca progCam y devuelve {info, ok} (ok = camara de verdad, no la de reserva).
+function placeGameCam(t) {
+  const mc = cutAt(S.proj.cameras.moment, t), ac = cutAt(S.proj.cameras.auto, t);
   const slot = mc ? clipSlotOf(mc[2]) : null;
   let info = slot !== null ? clipCamera(t, slot) : null;
   const placed = info && !info.startsWith('cargando') && !info.includes('class="err"');
   if (slot !== null && !info) info = `<span class="err">Camara del clip ${slot + 1} sin ningun clip sonando que la tenga: en el juego cae bajo el escenario</span>`;
+  let ok = !!placed;
   if (!placed) {
     // plano de escenario: la camara real del escenario para ese numero (si no, un plano general)
     const cut = (slot === null && mc) ? mc : ac;
     const sel = cut ? stageCamFor(cut[2], cut[0]) : null;
     const asp = mon.clientWidth / Math.max(1, mon.clientHeight);
     const txt = sel?.cam ? applyStageCam(progCam, sel, cut, t, asp) : null;
-    if (txt) info ||= `Escenario · corte ${cut[2]} · ${txt}`;
+    if (txt) { info ||= `Escenario · corte ${cut[2]} · ${txt}`; ok = true; }
     else {
       const v = nodePos('vocalist');
       progCam.position.set(v.x, 2.2, v.z + 9); progCam.lookAt(v.x, 1.2, v.z - 1); progCam.fov = 45;
@@ -89,8 +102,32 @@ onFrame(() => {
         : 'Sin corte de camara';
     }
   }
-  $('monInfo').innerHTML = info;
-});
+  return { info, ok };
+}
+
+// Muestrea la camara del juego en [t0, t0 + dur] cada `step` ms -> claves de toma {t relativo, p, q, fov horizontal}.
+// Antes de cada muestra se posa la banda en ese instante (las camaras en mano siguen a un hueso del musico).
+// Devuelve null si alguna animacion de camara aun se esta descargando (reintentar).
+export function sampleGameCam(t0, dur, step = 100, poseBandAt = null) {
+  if (!S.proj) return null;
+  const asp = mon.clientWidth / Math.max(1, mon.clientHeight), keys = [];
+  const save = { p: progCam.position.clone(), q: progCam.quaternion.clone(), fov: progCam.fov };
+  let pending = false;
+  const n = Math.max(1, Math.ceil(dur / step));
+  for (let i = 0; i <= n; i++) {
+    const t = Math.min(t0 + dur - 1, t0 + i * step);
+    poseBandAt?.(t);
+    const r = placeGameCam(t);
+    if (r.info?.startsWith?.('cargando')) pending = true;
+    const hfov = THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(progCam.fov) / 2) * asp));
+    keys.push({ t: Math.round(t - t0), p: progCam.position.toArray().map(v => +v.toFixed(4)), q: progCam.quaternion.toArray().map(v => +v.toFixed(5)), fov: +hfov.toFixed(2) });
+  }
+  progCam.position.copy(save.p); progCam.quaternion.copy(save.q); progCam.fov = save.fov;
+  if (pending) return null;
+  // fuera las claves que no aportan (tramos quietos): se quedan los extremos
+  const same = (a, b) => a.p.every((v, i) => Math.abs(v - b.p[i]) < 2e-4) && a.q.every((v, i) => Math.abs(v - b.q[i]) < 2e-5) && Math.abs(a.fov - b.fov) < 0.01;
+  return keys.filter((k, i) => i === 0 || i === keys.length - 1 || !(same(k, keys[i - 1]) && same(k, keys[i + 1])));
+}
 
 // temblor de imagen de la pista de efectos: se suma a cualquier camara (despues de colocarla)
 onFrame(() => {
@@ -115,7 +152,7 @@ setMonitorSplit(asp => {
     const cfg = stripCfg(e, i), cam = stripCams[i];
     let hfov;
     const r0 = stripRect(n, p.dir, i), sa0 = (r0[2] * W) / Math.max(1, r0[3] * H);
-    if (cfg.cam === 'own') {
+    if (cfg.cam === 'own' || cfg.cam === 'prop') {
       const s = stripShot(e, i, at[i]), Wp = worldPose(s, stripTime(s, S.t));
       cam.position.copy(Wp.p); cam.quaternion.copy(Wp.q); hfov = D2R(Wp.fov);
     } else if (cfg.cam === 'perf') {

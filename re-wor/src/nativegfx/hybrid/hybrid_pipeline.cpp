@@ -2,6 +2,7 @@
 // Implementacion del pipeline de renderizado hibrido (Fase 3).
 #include "nativegfx/hybrid/hybrid_pipeline.hpp"
 #include "nativegfx/backend/backend_factory.hpp"
+#include "plugins/ui_skin_replacer/ui_skin_replacer.hpp"
 
 namespace re_wor::nativegfx {
 
@@ -34,6 +35,10 @@ void HybridPipeline::Shutdown() {
 
 void HybridPipeline::OnDraw(const DrawCommand& cmd) {
   if (!enabled_ || !renderer_) return;
+
+  if (plugins::UiSkinReplacer::Instance().IsActive()) {
+    plugins::UiSkinReplacer::Instance().InterceptDraw(const_cast<DrawCommand&>(cmd), const_cast<uint8_t*>(guest_memory_base_));
+  }
 
   RenderPhase phase = classifier_.ClassifyDraw(cmd);
 

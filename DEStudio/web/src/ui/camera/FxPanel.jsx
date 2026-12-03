@@ -6,6 +6,7 @@ import { COMMON_PARAMS, EFFECTS, FRAMINGS, FX_CATS, FX_COMBOS, fxDefaults, PRESE
 import { ROLE_ES, ROLES } from '../../core/roles.js';
 import { revealTimes, splitParams, STRIP_SOURCES, stripCfg } from '../../camera/split.js';
 import { stageCamChoices } from '../../viewport/stagecams.js';
+import { camProps } from '../../viewport/propanim.js';
 import { firstTrack, ownTrack, tracksOf } from '../../timeline/layout.js';
 import { deleteSel, fxOf, snapT } from '../../timeline/edit.js';
 import { seek } from '../playback.js';
@@ -13,6 +14,8 @@ import { Card, edit, Field, Note, Select, Slider } from '../components/fields.js
 import { Icon } from '../react.jsx';
 import { fxIcon } from '../../camera/fx_icons.js';
 import { LOOK_CSS } from '../../viewport/fx.js';
+import { fxAt } from '../../camera/fxkeys.js';
+import { chanNow, FxCurves, FxMixer, writeChan } from './FxKeys.jsx';
 
 // Ficha de un efecto: icono propio o, en los looks de color, una muestra del look sobre un degradado de escenario
 export function FxGlyph({ k, s = 20 }) {
@@ -34,7 +37,10 @@ function ParamControl({ k, spec, obj, onSet }) {
 }
 function FxParams({ e, common }) {
   const spec = common ? COMMON_PARAMS : EFFECTS[e.type]?.params; if (!spec) return null;
-  return <>{Object.entries(spec).map(([k, p]) => <ParamControl key={k} k={k} spec={p} obj={e.params} onSet={x => { (e.params ||= {})[k] = x; }} />)}</>;
+  // valor que se ve en el cursor (con claves, el de la curva); al mover, con claves, se escribe el nodo del cursor
+  const now = fxAt(e, S.t).params;
+  return <>{Object.entries(spec).map(([k, p]) => <ParamControl key={k} k={k} spec={p} obj={p.color || p.options ? e.params : now}
+    onSet={x => (p.color || p.options ? ((e.params ||= {})[k] = x) : writeChan(e, k, x))} />)}</>;
 }
 
 // ---- pantalla dividida: camara de cada franja ----
@@ -48,6 +54,9 @@ function StripEditor({ e, i, at }) {
       ? <Field label="Camara del escenario"><Select value={c.perf ?? stageCamChoices()[0][0]} options={stageCamChoices().map(([k, nm]) => [k, `${k} · ${nm}`])}
         onChange={edit(v => { c.perf = +v; })} /></Field>
       : <Note kind="warn">Este escenario aun no tiene camaras cargadas (abre la vista 3D con el escenario).</Note>)}
+    {c.cam === 'prop' && (camProps(S.proj).length
+      ? <Field label="Camara colocada"><Select value={c.prop ?? ''} options={[['', '(elige)'], ...camProps(S.proj).map(x => [x.id, x.name])]} onChange={edit(v => { c.prop = +v; })} /></Field>
+      : <Note kind="warn">No hay camaras colocadas: crea una en la pestana Camaras (Nueva camara aqui).</Note>)}
     {c.cam === 'own' && <>
       <Field label="Musico"><Select value={c.role} options={ROLES.map(r => [r, ROLE_ES[r]])} onChange={edit(v => { c.role = v; c.p.aim = ROLE_AIM[v]; })} /></Field>
       <Field label="Encuadre"><Select value={c.framing} options={Object.entries(FRAMINGS).map(([k, v]) => [k, v.label])} onChange={edit(setFraming)} /></Field>
@@ -127,8 +136,10 @@ function FxEditor({ e }) {
     <Field label="Pista"><Select value={ownTrack(e, 'fx')} options={tracks.map(t => [t.id, t.name])} onChange={edit(v => { e.track = v; })} /></Field>
     <Slider label="Empieza" value={e.t / 1000} min={0} max={S.proj.length / 1000} step={0.05} unit=" s" onChange={v => { e.t = Math.round(v * 1000); }} />
     <Slider label="Duracion" value={e.dur / 1000} min={0.1} max={120} step={0.1} unit=" s" digits={1} onChange={v => { e.dur = Math.round(v * 1000); }} />
-    <Slider label="Intensidad" value={e.amount ?? 1} min={0} max={1} step={0.01} onChange={v => { e.amount = v; delete e.baseAmount; }} />
+    <Slider label="Intensidad" value={chanNow(e, 'amount')} min={0} max={1} step={0.01} onChange={v => writeChan(e, 'amount', v)}
+      hint={e.keys?.amount?.length ? 'Tiene claves: se escribe en el nodo del cursor' : ''} />
     <FxParams e={e} />
+    {e.type !== 'split' && <div className="stripBox"><b className="withIco"><Icon n="keyframe" s={14} />Claves (nodos)</b><FxCurves e={e} /></div>}
     <FxParams e={e} common />
     {e.type === 'split' && <SplitEditor e={e} />}
     <div className="row"><button onClick={() => { seek(e.t); S.playing = true; emit('play'); }}><Icon n="play" s={12} /> Ver</button>
@@ -151,6 +162,7 @@ export function FxPanel() {
   const combos = { ...FX_COMBOS, ...(S.proj.userCombos || {}) };
   return <div className="fade">
     {e && <Card><FxEditor key={e.id} e={e} /></Card>}
+    <FxMixer />
     <Card title="Presets (efectos ya ajustados que se anaden juntos)">
       <div className="presetGrid">{Object.entries(combos).filter(([, v]) => match({ label: v.label })).map(([k, v]) => (
         <button key={k} className="preset" title={v.fx.map(x => EFFECTS[[].concat(x)[0]]?.label).join(' + ')} onClick={() => addFx([].concat(v.fx[0])[0], v)}>

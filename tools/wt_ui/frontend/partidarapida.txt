@@ -1,0 +1,25 @@
+# Submenu PARTIDA RAPIDA como el de WT (ui_create_game_mode: SINGLE / BAND / TRAINING en la espalda del bateria),
+# llevado a WoR. Letras, tamanos y colores: las plantillas de WT (wt_shell.q).
+
+[pantalla]
+nombre     = partidarapida
+padre      = mainmenu
+superficie = bateria
+camara     = mano_a_mano
+titulo     = qs 0xfabdce2b        # PARTIDA RAPIDA
+
+[opcion]
+texto    = "UN JUGADOR"
+elegir   = main_menu_select_quickplay
+
+[opcion]
+texto    = "BANDA"
+elegir   = main_menu_select_band_lobby lobby_mode = quickplay
+
+[opcion]
+texto  = qs 0xd093953b            # LECCIONES
+elegir = main_menu_select_training
+
+[opcion]
+texto  = qs 0x624c597d            # MIS COSAS
+elegir = main_menu_select_hall_of_records

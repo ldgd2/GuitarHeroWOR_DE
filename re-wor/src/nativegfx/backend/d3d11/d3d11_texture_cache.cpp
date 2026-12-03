@@ -268,7 +268,15 @@ ID3D11ShaderResourceView* D3D11TextureCache::GetOrCreateTexture(const TextureDes
       size_t total_bytes = static_cast<size_t>(row_pitch) * num_rows;
       if (total_bytes > 0 && total_bytes <= 64 * 1024 * 1024) {
         if (desc.guest_physical_address >= 0x00010000 && (desc.guest_physical_address + total_bytes <= (512u << 20))) {
-          context_->UpdateSubresource(res.texture.Get(), 0, nullptr, src_bytes, row_pitch, 0);
+          MEMORY_BASIC_INFORMATION mbi = {};
+          if (VirtualQuery(src_bytes, &mbi, sizeof(mbi)) != 0 && mbi.State == MEM_COMMIT &&
+              (mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD)) == 0) {
+            uintptr_t region_end = reinterpret_cast<uintptr_t>(mbi.BaseAddress) + mbi.RegionSize;
+            uintptr_t start = reinterpret_cast<uintptr_t>(src_bytes);
+            if (region_end > start && static_cast<size_t>(region_end - start) >= total_bytes) {
+              context_->UpdateSubresource(res.texture.Get(), 0, nullptr, src_bytes, row_pitch, 0);
+            }
+          }
         }
       }
     }

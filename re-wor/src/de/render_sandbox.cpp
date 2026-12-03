@@ -343,6 +343,8 @@ bool Compose(const std::vector<edfx::FxState>& list, float T, std::array<float, 
   for (int i = 0; i < 3; ++i) { for (int j = 0; j < 3; ++j) c[4 + 4 * i + j] = A.m[i][j]; c[4 + 4 * i + 3] = A.o[i]; }
   c[16] = mark(std::sqrt(blur2));
   c[17] = mark(g("chroma"));
+  // aberracion: separacion de canales (px a 1080), solo bordes y giro (sin el ajuste: 6 px, como el editor)
+  if (has("chroma")) { c[47] = P("chroma", "shift", 6); c[58] = P("chroma", "edge", .6f); c[59] = P("chroma", "angle", 0); }
   // resplandor
   const float gl = std::max({has("glow") ? g("glow") * P("glow", "intensity", 1) : 0.f,
                              has("bloom") ? g("bloom") * P("bloom", "intensity", 1) * .7f : 0.f,

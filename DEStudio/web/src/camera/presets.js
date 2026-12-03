@@ -195,7 +195,8 @@ export const EFFECTS = {
   grain: { cat: 'textura', label: 'Grano de pelicula', desc: 'Ruido de pelicula', params: { size: S('Tamano del grano (0 = auto)', 0, 4, 0.1, 0) } },
   scanlines: { cat: 'textura', label: 'Lineas de TV', desc: 'Lineas horizontales de monitor antiguo' },
   vhs: { cat: 'textura', label: 'Cinta VHS', desc: 'Lineas, bandas de tracking, ruido y color corrido' },
-  chroma: { cat: 'textura', label: 'Aberracion de color', desc: 'Separacion RGB en los bordes' },
+  chroma: { cat: 'textura', label: 'Aberracion cromatica', desc: 'Separa los canales rojo y azul de la imagen, como una lente barata',
+    params: { shift: S('Separacion (px)', 0, 40, 0.5, 6), edge: S('Solo en los bordes', 0, 1, 0.05, 0.6), angle: S('Giro de la separacion', -180, 180, 1, 0) } },
 
   // ---- particulas (dibujadas encima) ----
   confetti: { cat: 'particulas', label: 'Confeti', desc: 'Lluvia de confeti de colores' },

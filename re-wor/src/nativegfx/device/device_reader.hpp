@@ -48,6 +48,13 @@ class DeviceReader {
 
   uint32_t current_device_addr_ = 0;
   uint32_t shadow_regs_[kMaxRegisters] = {};
+  uint8_t raw_shadow_[kDeviceShadowOffset + kDeviceShadowBytes] = {};
+  bool shadow_initialized_ = false;
+
+  mutable bool vs_consts_dirty_ = true;
+  mutable bool ps_consts_dirty_ = true;
+  mutable bool fetch_consts_dirty_ = true;
+  mutable bool bool_loop_dirty_ = true;
 
   mutable TextureDesc cached_textures_[32] = {};
   mutable uint32_t cached_fetch_words_[32 * 6] = {};

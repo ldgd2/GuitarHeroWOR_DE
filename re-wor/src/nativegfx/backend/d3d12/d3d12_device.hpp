@@ -21,6 +21,8 @@ class D3D12DeviceContext {
   void Resize(uint32_t width, uint32_t height);
   void Present(bool vsync = true);
 
+  static void SetExternalDeviceAndQueue(ID3D12Device* dev, ID3D12CommandQueue* queue);
+
   void WaitForGpu();
 
   ID3D12Device* GetDevice() const { return device_.Get(); }
@@ -41,7 +43,7 @@ class D3D12DeviceContext {
  private:
   bool CreateSwapchainResources(uint32_t width, uint32_t height);
 
-  static constexpr uint32_t kFrameBufferCount = 2;
+  static constexpr uint32_t kFrameBufferCount = 3;
 
   uint32_t width_  = 1920;
   uint32_t height_ = 1080;

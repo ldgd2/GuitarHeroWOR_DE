@@ -1,0 +1,16 @@
+# Guitar Hero: Van Halen. Hecha con ghvh_keys.txt (tools/ghsdk), SIN probar con sus archivos.
+#
+# No tiene con el mismo nombre: fontgrid_text_A11_Large, menu_pause_bg, menu_pause_bg_overlay, new_bio_bg,
+# setlist_B_BG_runnerL, setlist_B_BG_runnerR, setlist_B_list_divider_R, song_complete_leather_shape,
+# leather_strips_title. Su menu principal no usa la pantalla del escenario de World Tour (fondo en video).
+nombre = "Guitar Hero: Van Halen"
+tema = "GH_VanHalen"
+hereda = "world_tour"
+reconocer = ["z_frankenstrat", "z_paris", "z_rome", "z_starwood", "z_wikker"]
+
+[textos]
+entrada = "PULSA UN BOTÓN PARA EMPEZAR"
+
+[nombres]
+# la letra de los titulos: la suya se llama de otra forma
+fontgrid_text_A11_Large = ["fontgrid_title_a3"]

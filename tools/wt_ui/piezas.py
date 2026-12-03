@@ -1,0 +1,327 @@
+"""Las piezas de una interfaz de la familia de World Tour sobre WoR, cada una independiente.
+
+Una pieza = las plantillas e imagenes que necesita del juego (juego.Juego) + el script wt_*.q que la maneja. Si al juego
+(y a su base) le falta algo, la pieza entera se queda fuera: no se escribe nada suyo, su interruptor queda a 0 y esa
+pantalla sigue siendo la de WoR. Las demas no se enteran.
+
+Para anadir una pantalla: una funcion que reciba el Taller y una linea en PIEZAS.
+"""
+from __future__ import annotations
+
+import json
+import re
+import shutil
+import struct
+import sys
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Callable
+
+ROOT = Path(__file__).resolve().parents[2]
+for _p in (ROOT / "tools" / "wtde2wor", ROOT / "re-wor" / "tools", Path(__file__).resolve().parent):
+    if str(_p) not in sys.path:
+        sys.path.insert(0, str(_p))
+import descs  # noqa: E402
+import zona  # noqa: E402
+from juego import CACHE, Falta, FNT, IMG, LAST, SHARED, Juego, propiedades  # noqa: E402
+from qb_io import QbFile, QbStruct  # noqa: E402
+from wor_pak import PakEntry, dechnk, write_pak  # noqa: E402
+from wt_chart import qbkey  # noqa: E402
+
+AQUI = Path(__file__).resolve().parent
+CONTRATO = AQUI / "contrato.json"       # plantilla -> propiedades que usan los wt_*.q
+FRONTEND_PAK = "pak/wt_frontend.pak.xen"
+
+
+# ------------------------------------------------------------------------------------------------ taller
+@dataclass
+class Taller:
+    """Lo que comparten las piezas mientras se hace un tema. Todo se apunta aqui y se escribe al final."""
+    juego: Juego
+    wor: Path
+    keys: dict[int, str]
+    zonas: bool = True                                          # False = no volver a convertir el escenario
+    archivos: dict[str, bytes] = field(default_factory=dict)    # ruta dentro del tema -> contenido
+    recursos: dict[str, PakEntry] = field(default_factory=dict) # lo que va en wt_frontend.pak
+    log: list[str] = field(default_factory=list)
+    contrato: dict[str, list[str]] = field(default_factory=lambda: json.loads(CONTRATO.read_text(encoding="utf-8")))
+
+    def recurso(self, e: PakEntry, nombre: str) -> None:
+        self.recursos[nombre] = PakEntry(e.type, 0, qbkey(nombre), qbkey(nombre), 0, 0, e.data, 4096)
+
+    def plantilla(self, nombre: str, *paks: str) -> bytes:
+        return self.juego.plantilla(nombre, *paks, props=tuple(self.contrato.get(nombre, ()))).data
+
+
+# ------------------------------------------------------------------------------------------------ piezas
+def mayusculas(data: bytes) -> bytes:
+    """La lista de WT va en mayusculas (GetUpperCaseString, que en WoR no hace nada): aqui las minusculas de la fuente
+    usan el dibujo de su mayuscula. Tabla de caracteres: u16 por codigo en 0x18."""
+    out = bytearray(data)
+    for c in range(0x61, 0x250):
+        up = chr(c).upper()
+        if len(up) == 1 and up != chr(c) and out[0x18 + 2 * ord(up):0x1A + 2 * ord(up)] != bytes(2):
+            out[0x18 + 2 * c:0x1A + 2 * c] = out[0x18 + 2 * ord(up):0x1A + 2 * ord(up)]
+    return bytes(out)
+
+
+# a6 y a6_fire: opciones sin foco y con el (letras en llamas); A11_Large: titulos; a10 y a11: lista de canciones;
+# numeral_a9 y a8: HUD. WoR no las tiene y el .fnt es el mismo formato. Van en un pak propio: agrandar ui_shared cierra
+# el juego al arrancar.
+FUENTES = ["fontgrid_text_a6", "fontgrid_text_a6_fire", "fontgrid_text_A11_Large", "fontgrid_text_a10",
+           "fontgrid_text_a11", "fontgrid_numeral_a9", "fontgrid_text_a8"]
+
+
+def fuentes(t: Taller) -> None:
+    for f in FUENTES:
+        t.recurso(t.juego.busca(FNT, f), f)
+    # la del titulo se llama igual en WoR: con nombre propio
+    e = PakEntry(FNT, 0, 0, 0, 0, 0, mayusculas(t.juego.fuente_global("fontgrid_title_a1")), 4096)
+    t.recurso(e, "wt_title_a1")
+
+
+# propiedades que los scripts de WoR cambian en sus filas -> propiedad equivalente de la plantilla
+ALIAS_PROPS = {"menu_item": {"menurow_txt_item_text": "item_text", "menurow_txt_item_rgba": "text_rgba"}}
+
+
+def con_props(data: bytes, aliases: dict[str, str]) -> bytes:
+    """Anade a una plantilla propiedades nuevas que apuntan al mismo sitio que otras que ya tiene."""
+    import copy
+    q = QbFile(data)
+    root = next(i.value for i in q.items if isinstance(i.value, QbStruct) and i.value.get(qbkey("props")) is not None)
+    props = root.get(qbkey("props"))
+    for new, old in aliases.items():
+        src = [p for p in props.values if p.get(qbkey("name")) == qbkey(old)]
+        if not src:
+            raise RuntimeError(f"la plantilla no tiene la propiedad {old}")
+        for p in src:
+            c = copy.deepcopy(p)
+            for m in c.members:
+                if m.name == qbkey("name"):
+                    m.value = qbkey(new)
+                elif m.name == qbkey("visiblename"):
+                    m.value = new.encode() if isinstance(m.value, bytes) else new
+            props.values.append(c)
+    return q.build()
+
+
+def escenario(t: Taller) -> None:
+    """Menu principal y opciones en 3D: la zona, sus particulas y las plantillas que se dibujan en ella."""
+    import hashlib
+    j = t.juego
+    while True:
+        c = j.f["escenario"]
+        need = {int(x, 16) for x in c["superficies"].values()}
+        rel = f"ZONES/{c['zona']}.pak.xen"
+        pak = dechnk((j.root / rel).read_bytes()) if j.existe(rel) else None
+        if pak is not None and need <= zona.superficies(pak):
+            break
+        motivo = "no existe" if pak is None else "no tiene las pantallas donde se dibujan los menus"
+        if j.base is None:
+            raise Falta(f"escenario {c['zona']}: {motivo}")
+        t.juego.prestado[f"escenario {c['zona']} ({motivo})"] = j.base.nombre
+        j = j.base
+    # los scripts usan las superficies y las camaras del escenario que se queda, sea de quien sea
+    t.juego.f["escenario"], t.juego.f["camaras"] = c, j.f["camaras"]
+    if t.zonas:
+        h = hashlib.sha1(pak + Path(zona.__file__).read_bytes() + c["hueco"].encode())
+        for f in ("venue_lights.py", "gh_scene.py", "wor_pak.py"):
+            h.update((ROOT / "tools" / "wtde2wor" / f).read_bytes())
+        dst = CACHE / f"zona_{j.id}_{h.hexdigest()[:16]}.bin"
+        if not dst.is_file():
+            data = zona.convierte(pak, c["zona"], c["hueco"], t.log)
+            dst.parent.mkdir(exist_ok=True)
+            for old in CACHE.glob(f"zona_{j.id}_*.bin"):
+                old.unlink()
+            dst.write_bytes(data)
+        t.archivos[f"data/zones/{c['hueco']}.pak.xen"] = dst.read_bytes()
+    for n in c["particulas"]:
+        t.archivos[f"qb/{n}.qb.xen"] = j.qb_global(n)
+    for n in c["plantillas"]:
+        data = t.plantilla(n, "ZONES/z_frontend.pak.xen")
+        t.archivos[f"qb/uidesc_{n}.qb.xen"] = con_props(data, ALIAS_PROPS[n]) if n in ALIAS_PROPS else data
+
+
+def entrada(t: Taller) -> None:
+    for n in ("boot_copyright_bg_1", "boot_copyright_bg_2"):
+        t.recurso(t.juego.img(n, SHARED), n)
+
+
+def _compartidas(t: Taller, imgs: dict[str, tuple[str, str]], plantillas: list[str]) -> None:
+    for nuevo, (pak, nombre) in imgs.items():
+        t.recurso(t.juego.img(nombre, pak), nuevo)
+    for n, data in descs.shared_descs(t.wor, t.keys, plantillas).items():
+        t.archivos[f"qb/uidesc_{n}.qb.xen"] = data
+
+
+def dialogos(t: Taller) -> None:
+    _compartidas(t, {"wt_dialog_bg": (SHARED, "dialog_bg"), "wt_dialog_bg_menu": (SHARED, "dialog_bg_menu")},
+                 ["dialog_box_bkgd", "dialog_box_standard", "dialog_box_universal", "dialog_box_universal_item_sm",
+                  "dialog_box_universal_item_lg", "menurow_txt_desc"])
+
+
+def pausa(t: Taller) -> None:
+    _compartidas(t, {"wt_pause_bg": (SHARED, "menu_pause_bg"), "wt_pause_glow": (SHARED, "menu_pause_bg_overlay"),
+                     "wt_pause_banner": (SHARED, "menu_pause_frame_banner")}, ["pause_menu"])
+
+
+def _pantalla(*rels: str, recursos: dict[str, tuple[str, str]] | None = None) -> Callable[[Taller], None]:
+    """Pantalla 2D de WoR con las plantillas cambiadas dentro de su propio pak (descs.SCREENS)."""
+    def fn(t: Taller) -> None:
+        for nuevo, (pak, nombre) in (recursos or {}).items():
+            t.recurso(t.juego.img(nombre, pak), nuevo)
+        for rel in rels:
+            t.archivos["data/" + rel] = descs.build_pak(rel, t.wor, t, t.log)
+    return fn
+
+
+CUERO = {"wt_bio_bg": ("PAK/cas_ui.pak.xen", "new_bio_bg"), "wt_bio_textbg": ("PAK/cas_ui.pak.xen", "new_bio_textbg")}
+
+
+def hud(t: Taller) -> None:
+    plantillas, imgs = descs.hud(t)
+    for n, data in plantillas.items():
+        t.archivos[f"qb/uidesc_{n}.qb.xen"] = data
+    for n, e in imgs.items():
+        t.recurso(e, n)
+
+
+@dataclass
+class Pieza:
+    titulo: str
+    haz: Callable[[Taller], None]
+    scripts: tuple[str, ...] = ()           # wt_*.q que solo tienen sentido con ella
+    apaga: tuple[str, ...] = ()             # interruptores (int) que quedan a 0 sin ella
+    necesita: tuple[str, ...] = ()
+
+
+PIEZAS: dict[str, Pieza] = {
+    "fuentes": Pieza("Letras", fuentes, apaga=("re_wt_use_wt_fonts",)),
+    "escenario": Pieza("Menu principal y opciones en 3D", escenario, apaga=("re_wt_menu_enable", "re_wt_shell"),
+                       necesita=("fuentes",)),
+    "entrada": Pieza("Pantalla de entrada", entrada, ("wt_boot",), necesita=("fuentes",)),
+    "dialogos": Pieza("Avisos y ayudas", dialogos, apaga=("re_wt_dialog",), necesita=("fuentes",)),
+    "pausa": Pieza("Pausa", pausa, necesita=("fuentes", "dialogos")),
+    "creador": Pieza("Eleccion y creador de rockero", _pantalla("pak/cas_ui.pak.xen", recursos=CUERO), ("wt_creator",),
+                     necesita=("fuentes", "dialogos")),
+    "sala": Pieza("Sala de banda", _pantalla("pak/band_lobby.pak.xen", recursos=CUERO), ("wt_lobby",),
+                  necesita=("fuentes", "escenario", "dialogos")),
+    "lista": Pieza("Lista de canciones", _pantalla("pak/songlist.pak.xen", recursos=CUERO), ("wt_setlist",), necesita=("fuentes",)),
+    "fallo": Pieza("Cancion no superada",
+                   _pantalla("pak/fail_song.pak.xen",
+                             recursos={"wt_dialog_fail_bg": ("PAK/fail_song.pak.xen", "dialog_fail_BG")}),
+                   necesita=("fuentes", "dialogos")),
+    "resultados": Pieza("Resultados", _pantalla("pak/song_breakdown.pak.xen", recursos=CUERO), ("wt_results",),
+                        necesita=("fuentes",)),
+    "estadisticas": Pieza("Estadisticas y marcadores", _pantalla("pak/song_summary_details.pak.xen", recursos=CUERO),
+                          necesita=("fuentes",)),
+    "hud": Pieza("Medidores durante la cancion", hud, ("wt_hud",), necesita=("fuentes",)),
+}
+
+
+# ------------------------------------------------------------------------------------------------ scripts
+MARCA = re.compile(r"@([\w.]+)@")
+GLOBAL = re.compile(r"^(int|float|name)\s+(\w+)\s*=\s*([^\s/]+)", re.M)
+
+
+def rellena(src: str, f: dict, donde: str) -> str:
+    """Cambia @seccion.clave@ por el valor de la ficha del juego."""
+    def val(m: re.Match) -> str:
+        v = f
+        for k in m[1].split("."):
+            if not isinstance(v, dict) or k not in v:
+                raise RuntimeError(f"{donde}: la ficha no tiene {m[1]}")
+            v = v[k]
+        return "(" + ", ".join(repr(float(x)) for x in v) + ")" \
+            if isinstance(v, list) else str(v)
+    return MARCA.sub(val, src)
+
+
+def scripts(t: Taller, hechas: set[str]) -> None:
+    """wt_*.q -> qb/. Los de una pieza que falta no se compilan; sus globales quedan definidas y apagadas."""
+    import qbc
+    fuera = {s for n, p in PIEZAS.items() if n not in hechas for s in p.scripts}
+    apagados = {x for n, p in PIEZAS.items() if n not in hechas for x in p.apaga}
+    restos = []
+    for src in sorted(AQUI.glob("wt_*.q")):
+        txt = rellena(src.read_text(encoding="utf-8"), t.juego.f, src.name)
+        if src.stem in fuera:
+            restos += [f"{k} {n} = {'none' if k == 'name' else '0.0' if k == 'float' else '0'}"
+                       for k, n, _v in GLOBAL.findall(txt)]
+            continue
+        for x in apagados:
+            txt = re.sub(rf"^(int\s+{x}\s*=\s*)\d+", r"\g<1>0", txt, flags=re.M)
+        t.archivos[f"qb/{src.stem}.qb.xen"] = qbc.compile_source(txt, src.name)[0]
+    if restos:
+        t.archivos["qb/wt_apagado.qb.xen"] = qbc.compile_source("\n".join(restos) + "\n", "wt_apagado.q")[0]
+
+
+def actualiza_contrato(j: Juego) -> None:
+    """Con World Tour como origen: que propiedades de sus plantillas usan los wt_*.q."""
+    palabras = {w.lower() for p in AQUI.glob("wt_*.q") for w in re.findall(r"\w+", p.read_text(encoding="utf-8"))
+                if "_" in w}
+    sitios = {descs.HUD_PAK: descs.HUD_DESCS, "ZONES/z_frontend.pak.xen": j.f["escenario"]["plantillas"],
+              **{descs.SCREENS[r][0]: v for r, v in descs.WT_DESCS.items()}}
+    new = {}
+    for pak, nombres in sitios.items():
+        for n in nombres:
+            tiene = propiedades(j.plantilla(n, pak).data)
+            new[n] = sorted(w for w in palabras if w in tiene)
+    if not CONTRATO.is_file() or json.loads(CONTRATO.read_text(encoding="utf-8")) != new:
+        CONTRATO.write_text(json.dumps(new, indent=1) + "\n", encoding="utf-8")
+
+
+# ------------------------------------------------------------------------------------------------ tema
+def construye(t: Taller, elegidas: list[str] | None = None) -> dict[str, str]:
+    """Hace las piezas. Devuelve pieza -> '' (hecha) o el motivo por el que no."""
+    estado: dict[str, str] = {}
+    for n, p in PIEZAS.items():
+        if elegidas and n not in elegidas:
+            estado[n] = "no elegida"
+            continue
+        malas = [PIEZAS[x].titulo for x in p.necesita if estado.get(x)]
+        if malas:
+            estado[n] = "necesita: " + ", ".join(malas)
+            continue
+        copia = dict(t.archivos), dict(t.recursos)
+        try:
+            p.haz(t)
+            estado[n] = ""
+        except Falta as ex:
+            t.archivos, t.recursos = copia
+            estado[n] = f"falta {ex}"
+    scripts(t, {n for n, e in estado.items() if not e})
+    # sin comprimir y con las claves .last de WoR: lo carga wt_ui.q con LoadPak
+    t.archivos["data/" + FRONTEND_PAK] = write_pak(list(t.recursos.values()),
+                                                   last=PakEntry(LAST, 0, 0x897ABB4A, 0x6AF98ED1, 0, 0, b""))
+    return estado
+
+
+def escribe(t: Taller, out: Path) -> None:
+    """Vuelca el tema. Lo que ya no se genera se borra, menos frontend/ (esas pantallas las edita el usuario)."""
+    for rel, data in t.archivos.items():
+        dst = out / rel
+        if not dst.is_file() or dst.read_bytes() != data:
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            dst.write_bytes(data)
+    nuevos = {(out / r).resolve() for r in t.archivos}
+    for d in ("qb", "data"):
+        for f in (out / d).rglob("*"):
+            if f.is_file() and f.resolve() not in nuevos and not (d == "data" and "zones" in f.parts and not t.zonas):
+                f.unlink()
+    for src in sorted((AQUI / "frontend").glob("*.txt")):
+        dst = out / "frontend" / src.name
+        if not dst.exists():
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(src, dst)
+    f = t.juego.f
+    (out / "mod.toml").write_text(
+        f'name = "{f["nombre"]} - interfaz"\nauthor = "tools/port_gh_ui.py"\nversion = "1.0"\ntype = "ui"\n'
+        'exclusivo = "interfaz"      # solo puede haber un tema de interfaz activo a la vez\n'
+        f'description = "Menus, sala, lista de canciones, pausa, resultados y medidores de {f["nombre"]}."\n',
+        encoding="utf-8")
+
+
+# formato de una imagen, para el inventario
+def medidas(e: PakEntry) -> str:
+    return "%dx%d" % struct.unpack_from(">2H", e.data, 8) if e.type == IMG else f"{len(e.data)} bytes"

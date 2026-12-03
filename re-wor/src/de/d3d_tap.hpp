@@ -62,4 +62,7 @@ bool Enabled();
 void BeforeCall(const uint8_t* base, const d3dtap::CallInfo& c);   // aun sin tramos
 void OnCall(const uint8_t* base, const d3dtap::CallInfo& c);
 void OnSwap(const uint8_t* base);   // fin de frame (desde el gancho de VdSwap, sub_822E5E10)
+// imagen que muestra el emulador (RGBX); la pone la app. Se guarda junto a cada captura para compararla con xfcplay
+using GuestOutputFn = bool (*)(void* ctx, uint32_t& w, uint32_t& h, size_t& stride, std::vector<uint8_t>& rgbx);
+void SetGuestOutputCapture(GuestOutputFn fn, void* ctx);
 }  // namespace re_wor::de::framecap

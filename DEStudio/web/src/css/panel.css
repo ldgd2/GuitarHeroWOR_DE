@@ -158,3 +158,19 @@ ul.plain li { margin: 3px 0; }
 .camPerm { display: flex; flex-direction: column; gap: 8px; padding: 10px; margin-bottom: 8px; border: 1px solid var(--accent); border-radius: 6px; background: var(--accent-soft); }
 .camPerm button { align-self: flex-start; }
 .camSteps { margin: 0; padding-left: 18px; display: grid; gap: 4px; color: var(--muted); }
+
+/* claves de efectos: editor de curvas con nodos y mezclador */
+.fxCurves .chips { margin: 8px 0 6px; }
+.fxCurves .chip svg { margin-left: 4px; }
+.curveBox { position: relative; height: 120px; border: 1px solid var(--line2); border-radius: 4px; background: var(--panel); cursor: crosshair; touch-action: none; overflow: hidden; }
+.curveBox svg { display: block; }
+.curveBox .mid { stroke: var(--line); stroke-dasharray: 3 4; }
+.curveBox .curve { fill: none; stroke: var(--accent); stroke-width: 2; }
+.curveBox .flat { fill: none; stroke: var(--muted); stroke-width: 1.5; stroke-dasharray: 5 4; }
+.curveBox .head { stroke: #ff5252; stroke-width: 1; }
+.curveBox .node { fill: var(--panel2); stroke: var(--accent); stroke-width: 2; cursor: grab; }
+.curveBox .node.on { fill: var(--accent); }
+.fxCurves .row input[type=number] { width: 72px; }
+.list.mixer li input[type=range] { flex: 1; min-width: 60px; }
+.list.mixer li output { width: 38px; text-align: right; }
+.list.mixer li button.on { color: var(--accent); border-color: var(--accent); }

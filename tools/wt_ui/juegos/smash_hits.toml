@@ -1,0 +1,15 @@
+# Guitar Hero: Smash Hits / Greatest Hits. Hecha con ghsmash_keys.txt (tools/ghsdk), SIN probar con sus archivos.
+#
+# No tiene con el mismo nombre: dialog_bg_menu, menu_pause_bg, menu_pause_bg_overlay, dialog_fail_BG, new_bio_bg,
+# new_bio_textbg, scrolling_bar_bg, setlist_B_BG_runnerL, setlist_B_BG_runnerR, song_complete_leather_shape,
+# leather_strips_title. Trae fuentes propias (fontgrid_denim_title, fontgrid_denim_bold, fontgrid_bordello): para usarlas
+# basta con ponerlas en [nombres].
+nombre = "Guitar Hero: Smash Hits"
+tema = "GH_SmashHits"
+hereda = "world_tour"
+reconocer = ["z_amazon", "z_atlantis", "z_greatwall", "z_sphinx", "z_quebec", "z_icecap"]
+
+[textos]
+entrada = "PULSA UN BOTÓN PARA EMPEZAR"
+
+[nombres]

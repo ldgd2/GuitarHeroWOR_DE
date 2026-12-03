@@ -9,6 +9,7 @@ import { clipChars, clipSpan } from '../song/clips.js';
 import { dialog } from '../ui/overlay.js';
 import { newShot } from '../camera/shots.js';
 import { addProp } from '../viewport/props.js';
+import { copyTakeClip, pasteTakeClip, roleDoc, splitTake, takeDocs, takeOf } from '../capture/capture.js';
 
 export const shotOf = sel => S.proj.shots?.find(s => s.id === sel.id);
 export const fxOf = sel => S.proj.effects?.find(e => e.id === sel.id);
@@ -20,6 +21,7 @@ export function getT(sel) {
   const P = S.proj, o = objOf(sel);
   if (o) return o.t ?? 0;
   if (sel.type === 'cam') return P.cameras[sel.track][sel.i]?.[0] ?? 0;
+  if (sel.type === 'take') { const tk = takeOf(sel.kind, sel.id, sel.role); return tk ? tk.a + (tk.off || 0) : 0; }
   if (sel.type === 'note') return P.notes[sel.track][sel.i]?.[0] ?? 0;
   if (sel.type === 'event') return val(P.events[sel.i], 'time', 0);
   return 0;
@@ -28,6 +30,7 @@ export function getLen(sel) {
   const P = S.proj, o = objOf(sel);
   if (o) return o.dur ?? 0;
   if (sel.type === 'cam') return P.cameras[sel.track][sel.i]?.[1] ?? 0;
+  if (sel.type === 'take') { const tk = takeOf(sel.kind, sel.id, sel.role); return tk ? tk.b - tk.a : 0; }
   if (sel.type === 'note') return P.notes[sel.track][sel.i]?.[2] ?? 0;
   return 0;
 }
@@ -48,6 +51,7 @@ export function setT(sel, t) {
   else if (sel.type === 'prop') { const e = propOf(sel); if (e) e.t = t; }
   else if (sel.type === 'pose') { const e = layerOf(sel); if (e) e.t = t; }
   else if (sel.type === 'cam') P.cameras[sel.track][sel.i][0] = t;
+  else if (sel.type === 'take') { const tk = takeOf(sel.kind, sel.id, sel.role); if (tk) tk.off = Math.round(t - tk.a); }
   else if (sel.type === 'note') P.notes[sel.track][sel.i][0] = t;
   else if (sel.type === 'event') setVal(P.events[sel.i], 'time', 'int', t);
 }
@@ -59,11 +63,30 @@ export function setLen(sel, len) {
   else if (sel.type === 'prop') { const e = propOf(sel); if (e) e.dur = len; }
   else if (sel.type === 'pose') { const e = layerOf(sel); if (e) { e.dur = len; for (const k of e.keys || []) k.t = Math.min(k.t, len); } }
   else if (sel.type === 'cam') P.cameras[sel.track][sel.i][1] = Math.min(len, 65535);
+  else if (sel.type === 'take') setTakeEnd(sel.kind, sel.id, len, sel.role);
   else if (sel.type === 'note') P.notes[sel.track][sel.i][2] = Math.min(len, 65535);
   else if (sel.type === 'event' && evScr(P.events[sel.i]) === K.Band_PlayClip) {
     const p = evParams(P.events[sel.i]), sp = clipSpan(P.events[sel.i]);
     setVal(p, 'startframe', 'int', sp.sf); setVal(p, 'endframe', 'int', Math.round(sp.sf + len * 30 / 1000));
   }
+}
+
+// recorta el final de una toma de captura; no puede crecer mas alla de lo grabado ni meterse en la siguiente toma
+export function setTakeEnd(kind, id, len, role) {
+  const tk = takeOf(kind, id, role); if (!tk) return;
+  const f = roleDoc(kind, role).frames, next = Math.min(Infinity, ...takeDocs(kind, role).filter(x => x.a > tk.a).map(x => x.a - 1));
+  let last = tk.a;
+  for (const fr of f) { if (fr.t > next) break; if (fr.t >= tk.a) last = fr.t; }
+  tk.b = Math.max(tk.a + 30, Math.min(tk.a + Math.round(len), last));
+}
+// recorta el principio (lo que suena sigue en su sitio: solo deja de sonar el trozo quitado)
+export function setTakeStart(kind, id, cut, role) {
+  const tk = takeOf(kind, id, role); if (!tk) return;
+  const a = Math.min(tk.b - 30, tk.a + Math.round(cut));
+  const prev = Math.max(-Infinity, ...takeDocs(kind, role).filter(x => x.b < tk.a).map(x => x.b + 1));
+  const na = Math.max(prev, a), d = na - tk.a;
+  tk.a = na; tk.off = (tk.off || 0);
+  for (const K of Object.values(tk.keys || {})) for (const k of K) k.t = Math.max(0, k.t - d);
 }
 
 const nearest = (list, t) => list.sort((a, b) => Math.abs(evTime(a) - t) - Math.abs(evTime(b) - t))[0];
@@ -129,6 +152,7 @@ export function deleteSel() {
   else if (s.type === 'fx') P.effects = P.effects.filter(x => x.id !== s.id);
   else if (s.type === 'prop') P.props = P.props.filter(x => x.id !== s.id);
   else if (s.type === 'cam') P.cameras[s.track].splice(s.i, 1);
+  else if (s.type === 'take') dropTake(s.kind, s.id, s.role);
   else if (s.type === 'note') P.notes[s.track].splice(s.i, 1);
   else if (s.type === 'event') P.events.splice(s.i, 1);
   else if (s.type === 'clipdef') {
@@ -137,6 +161,12 @@ export function deleteSel() {
     delete P.clips[s.key];
   }
   S.sel = null; changed();
+}
+
+function dropTake(kind, id, role) {
+  const tk = takeOf(kind, id, role), d = roleDoc(kind, role); if (!tk || !d.takes) return;
+  d.frames = d.frames.filter(f => f.t < tk.a || f.t > tk.b);
+  d.takes = takeDocs(kind, role).filter(x => x.id !== id);
 }
 
 export function newChar(role) {
@@ -167,6 +197,7 @@ export function deleteSelection() {
   if (fx.size) P.effects = P.effects.filter(x => !fx.has(x.id));
   if (pr.size) P.props = P.props.filter(x => !pr.has(x.id));
   if (po.size) P.poseLayers = poseLayers().filter(x => !po.has(x.id));
+  for (const x of list) if (x.type === 'take') dropTake(x.kind, x.id, x.role);
   const byIdx = list.filter(x => ['cam', 'note', 'event'].includes(x.type)).sort((a, b) => b.i - a.i);
   for (const x of byIdx) {
     if (x.type === 'cam') P.cameras[x.track].splice(x.i, 1);
@@ -187,12 +218,16 @@ export function copySelection() {
     if (x.type === 'cam') return { type: 'cam', track: x.track, dt, data: [...P.cameras[x.track][x.i]] };
     if (x.type === 'note') return { type: 'note', track: x.track, dt, data: [...P.notes[x.track][x.i]] };
     if (x.type === 'event') return { type: 'event', dt, data: JSON.parse(JSON.stringify(P.events[x.i])) };
+    if (x.type === 'take') { const data = copyTakeClip(x.kind, x.id, x.role); return data && { type: 'take', dt, data }; }
     return null;
   }).filter(Boolean);
   return CLIP.length;
 }
 export const hasClipboard = () => !!CLIP?.length;
-export function pasteAt(t) {
+// a que musico van las tomas pegadas: al de la ultima pista de captura donde se hizo clic (si es del mismo tipo),
+// si no, al suyo. S.pasteLane lo pone la linea de tiempo.
+const pasteRole = (c, keep) => (!keep && S.pasteLane?.cap === c.data.kind && S.pasteLane.role) || c.data.role;
+export function pasteAt(t, { keepRole = false, role = null } = {}) {
   const P = S.proj; if (!P || !CLIP?.length) return;
   pushUndo();
   const out = [], nid = list => Math.max(0, ...(list || []).map(x => x.id)) + 1;
@@ -205,6 +240,7 @@ export function pasteAt(t) {
     else if (c.type === 'cam') { d[0] = at; P.cameras[c.track].push(d); out.push({ type: 'cam', track: c.track, i: P.cameras[c.track].length - 1 }); }
     else if (c.type === 'note') { d[0] = at; P.notes[c.track].push(d); out.push({ type: 'note', track: c.track, i: P.notes[c.track].length - 1 }); }
     else if (c.type === 'event') { setVal(d, 'time', 'int', at); P.events.push(d); out.push({ type: 'event', i: P.events.length - 1 }); }
+    else if (c.type === 'take') { const r = role || pasteRole(c, keepRole); out.push({ type: 'take', kind: d.kind, role: r, id: pasteTakeClip(d, r, at) }); }
   }
   changed();
   setSelection(out);
@@ -212,7 +248,32 @@ export function pasteAt(t) {
 export function duplicateSelection() {
   const list = selList(); if (!list.length) return;
   const t1 = Math.max(...list.map(x => getT(x) + (getLen(x) || 0)));
-  if (copySelection()) pasteAt(t1);
+  if (copySelection()) pasteAt(t1, { keepRole: true });
+}
+export function cutSelection() {
+  const n = copySelection(); if (n) deleteSelection();
+  return n;
+}
+// copia las tomas elegidas a otro musico, en el mismo instante
+export function copyTakesTo(role) {
+  const list = selList().filter(x => x.type === 'take'); if (!list.length) return 0;
+  const saved = CLIP; S.multi = null;
+  setSelection(list);
+  copySelection();
+  pasteAt(Math.min(...list.map(getT)), { role });
+  CLIP = saved;
+  return list.length;
+}
+// divide en el cursor las tomas elegidas (o, sin eleccion, las que suenan en el cursor en la pista donde se hizo clic)
+export function splitAtCursor() {
+  const list = selList().filter(x => x.type === 'take');
+  if (!list.length) return 0;
+  pushUndo();
+  const out = [];
+  for (const x of list) { const id = splitTake(x.kind, x.id, S.t, x.role); if (id) out.push(x, { ...x, id }); }
+  if (!out.length) { dropUndo(); return 0; }
+  changed(); setSelection(out, out.at(-1));
+  return out.length / 2;
 }
 // mueve todos los elegidos dt ms (con su paso de deshacer)
 export function nudgeSelection(dt) {

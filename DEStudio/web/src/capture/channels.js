@@ -2,6 +2,7 @@
 // Cara: los 52 blendshapes de MediaPipe Face Landmarker (mismo juego y nombres que ARKit; sin "_neutral"),
 // 0 = reposo, 1 = gesto completo, mas el giro de la cabeza en grados. Izquierda/derecha = las del cantante.
 // Cuerpo: los 33 puntos 3D del MediaPipe Pose Landmarker en metros, con origen entre las caderas.
+import { GEO_KEYS } from './faceGeo.js';
 
 export const BLEND = [
   'browDownLeft', 'browDownRight', 'browInnerUp', 'browOuterUpLeft', 'browOuterUpRight',
@@ -17,8 +18,10 @@ export const BLEND = [
   'mouthUpperUpLeft', 'mouthUpperUpRight', 'noseSneerLeft', 'noseSneerRight',
 ];
 export const HEAD = ['yaw', 'pitch', 'roll'];
-export const FACE_KEYS = [...BLEND, ...HEAD];
+// detras van los de la malla (camara del PC, ver faceGeo.js); con el telefono quedan vacios (null)
+export const FACE_KEYS = [...BLEND, ...HEAD, ...GEO_KEYS];
 export const FACE_INDEX = Object.fromEntries(FACE_KEYS.map((k, i) => [k, i]));
+export const GEO_FIRST = BLEND.length + HEAD.length;
 
 // Medidores del panel: grupos legibles (media de sus canales)
 export const FACE_METERS = [
@@ -45,7 +48,7 @@ export const LM_BONES = [[11, 12], [11, 13], [13, 15], [12, 14], [14, 16], [15, 
 // Tomas grabadas con la version anterior (9 medidas propias) -> blendshapes
 const LEGACY = ['jaw', 'wide', 'smile', 'blinkL', 'blinkR', 'brow', 'yaw', 'pitch', 'roll'];
 export function legacyFrame(v) {
-  const o = new Array(FACE_KEYS.length).fill(0), get = k => v[LEGACY.indexOf(k)] || 0, set = (k, x) => { o[FACE_INDEX[k]] = +x.toFixed(3); };
+  const o = new Array(FACE_KEYS.length).fill(0).map((x, i) => (i >= BLEND.length + 3 ? null : 0)), get = k => v[LEGACY.indexOf(k)] || 0, set = (k, x) => { o[FACE_INDEX[k]] = +x.toFixed(3); };
   set('jawOpen', get('jaw'));
   const w = get('wide'), s = get('smile'), b = get('brow');
   set('mouthStretchLeft', Math.max(0, w)); set('mouthStretchRight', Math.max(0, w)); set('mouthPucker', Math.max(0, -w));
@@ -66,6 +69,9 @@ export function legacyFrame(v) {
 // Izquierda/derecha = las del cantante (como los puntos del cuerpo).
 export const HAND_OFF = { L: LM_COUNT * 4, R: LM_COUNT * 4 + 64 };
 export const MIC_OFF = LM_COUNT * 4 + 128;
-export const BODY_FULL = MIC_OFF + 2;
+// [262..264] desplazamiento por el escenario (camara del PC): centro de las caderas en la imagen (x, y, 0..1) y ancho
+// de hombros en la imagen (0 = sin dato). El rig lo pasa a metros con la calibracion.
+export const ROOT_OFF = MIC_OFF + 2;
+export const BODY_FULL = ROOT_OFF + 3;
 // puntos de la mano: muneca 0; pulgar 1-4, indice 5-8, corazon 9-12, anular 13-16, menique 17-20 (base -> punta)
 export const HAND_FINGERS = [[5, 6, 7, 8], [9, 10, 11, 12], [13, 14, 15, 16], [17, 18, 19, 20], [1, 2, 3, 4]];

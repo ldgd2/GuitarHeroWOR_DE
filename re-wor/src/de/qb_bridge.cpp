@@ -649,6 +649,36 @@ bool Dispatch(PPCContext& ctx, uint8_t* base, const std::string& line, std::stri
     reply = b;
     return true;
   }
+  if (cmd == "dump") {   // memoria del juego a un archivo: dump <addr hex> <bytes hex> <archivo>
+    std::string t2, t3, a = first(t2);
+    const size_t sp = t2.find(' ');
+    if (sp == std::string::npos) { reply = "dump <addr> <bytes> <archivo>"; return false; }
+    const uint32_t addr = std::strtoul(a.c_str(), nullptr, 16), len = std::strtoul(t2.substr(0, sp).c_str(), nullptr, 16);
+    std::ofstream f(t2.substr(sp + 1), std::ios::binary);
+    std::vector<char> page(4096);
+    uint32_t bad = 0;
+    for (uint32_t o = 0; o < len; o += 4096) {
+      SIZE_T got = 0;
+      if (!ReadProcessMemory(GetCurrentProcess(), base + addr + o, page.data(), page.size(), &got) || got != 4096) {
+        std::fill(page.begin(), page.end(), 0);
+        ++bad;
+      }
+      f.write(page.data(), page.size());
+    }
+    reply = "volcados " + std::to_string(len) + " bytes, paginas ilegibles " + std::to_string(bad);
+    return static_cast<bool>(f);
+  }
+  if (cmd == "fill") {   // pruebas: pisa memoria del juego: fill <addr hex> <bytes hex> <byte hex>
+    std::string t2, t3, a = first(t2);
+    const size_t sp = t2.find(' ');
+    if (sp == std::string::npos) { reply = "fill <addr> <bytes> <byte>"; return false; }
+    const uint32_t addr = std::strtoul(a.c_str(), nullptr, 16), len = std::strtoul(t2.substr(0, sp).c_str(), nullptr, 16);
+    std::vector<uint8_t> v(len, uint8_t(std::strtoul(t2.substr(sp + 1).c_str(), nullptr, 16)));
+    SIZE_T put = 0;
+    const bool ok = WriteProcessMemory(GetCurrentProcess(), base + addr, v.data(), v.size(), &put) && put == len;
+    reply = std::to_string(put) + " bytes";
+    return ok;
+  }
   if (cmd == "fps") {
     char b[160];
     const auto st = re_wor::de::frame_pacing::Get();

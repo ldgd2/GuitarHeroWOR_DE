@@ -14,14 +14,32 @@ namespace {
 
 static const std::filesystem::path& GetNativeShadersDir() {
   static std::filesystem::path s_dir = []() {
-    const std::filesystem::path candidates[] = {
+    std::vector<std::filesystem::path> candidates = {
         std::filesystem::current_path() / "cache" / "native_shaders",
         std::filesystem::current_path() / "re-wor" / "cache" / "native_shaders",
         std::filesystem::path("cache/native_shaders"),
         std::filesystem::path("re-wor/cache/native_shaders")
     };
+#ifdef _WIN32
+    char exe_buf[MAX_PATH] = {};
+    if (GetModuleFileNameA(NULL, exe_buf, MAX_PATH) > 0) {
+      std::filesystem::path exe_dir = std::filesystem::path(exe_buf).parent_path();
+      candidates.push_back(exe_dir / "cache" / "native_shaders");
+      candidates.push_back(exe_dir.parent_path() / "cache" / "native_shaders");
+      candidates.push_back(exe_dir.parent_path().parent_path() / "cache" / "native_shaders");
+      candidates.push_back(exe_dir.parent_path().parent_path().parent_path() / "cache" / "native_shaders");
+    }
+#endif
     for (const auto& c : candidates) {
-      if (std::filesystem::is_directory(c)) {
+      std::error_code ec;
+      if (std::filesystem::is_directory(c, ec) &&
+          std::filesystem::exists(c / "xe_common.hlsli", ec)) {
+        return c;
+      }
+    }
+    for (const auto& c : candidates) {
+      std::error_code ec;
+      if (std::filesystem::is_directory(c, ec)) {
         return c;
       }
     }

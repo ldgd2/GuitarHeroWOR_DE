@@ -7,6 +7,8 @@ import { deleteSel } from '../../timeline/edit.js';
 import { lightTrackOf, trackById } from '../../timeline/layout.js';
 import { CUT_OPTIONS, cutName } from '../../core/cutnames.js';
 import { edit, Field, Note, Num } from '../components/fields.jsx';
+import { editGameCuts } from '../../camera/gamecams.js';
+import { Icon } from '../react.jsx';
 
 const Del = ({ label = 'Borrar' }) => (<button className="danger" onClick={deleteSel}>{label}</button>);
 
@@ -26,7 +28,14 @@ export function CameraCut({ sel }) {
       : slot !== null ? (<>Camara del <b>slot {slot}</b> del clip que suene en ese momento.</>) : 'Plano de escenario dentro de la pista de momento.'}</Note>
     {orphan && (<Note kind="err">No hay un clip con ese slot sonando: en el juego la camara cae bajo el escenario.</Note>)}
     {!ok && (<Note kind="err">Ese numero no existe en esta pista de WoR.</Note>)}
-    <Del />
+    <div className="row">
+      <button className="primary" title="Copia esta camara del juego (posicion, giro, lente y movimiento) en una toma con claves que puedes editar"
+        onClick={() => editGameCuts([sel])}><Icon n="keyframe" s={13} />Editar con claves</button>
+      <Del />
+    </div>
+    <Note>Editar con claves crea una toma del editor que reproduce esta camara tal cual (muestreada cada 0.1 s) y la abre
+      en el editor de animacion. Las tomas mandan sobre los cortes del juego: el corte queda debajo por si borras la toma.
+      Tambien con doble clic en el corte.</Note>
   </div>);
 }
 

@@ -30,6 +30,7 @@ class D3D12Renderer : public INativeRenderer {
 
   void RenderDraw(const DrawCommand& cmd, const uint8_t* guest_memory_base) override;
   void RenderResolve(const ResolveCommand& cmd) override;
+  void PrewarmShaders();
 
   void Resize(uint32_t width, uint32_t height) override;
 
@@ -59,18 +60,32 @@ class D3D12Renderer : public INativeRenderer {
   uint8_t* constant_upload_ptr_ = nullptr;
   uint32_t constant_offset_ = 0;
 
-  // Buffer raw para t0 (xe_mem) - 512 MB de memoria física 360
+  // Buffer raw para t0 (xe_mem) - staging en RAM + upload diferido para no bloquear ni saturar VRAM
   Microsoft::WRL::ComPtr<ID3D12Resource> guest_memory_buffer_;
   uint8_t* guest_memory_ptr_ = nullptr;
-  uint64_t uploaded_pages_mask_[128] = {};
-  std::vector<uint8_t> temp_upload_;
+  uint32_t guest_memory_capacity_ = 0;
+  // Cache O(1) de buffers de vertices para evitar re-subidas redundantes entre draws y frames
+  struct VbCacheEntry {
+    uint32_t phys_addr = 0;
+    uint32_t last_frame = 0;
+    uint64_t signature = 0;
+  };
+  static constexpr size_t kVbCacheEntries = 4096;
+  VbCacheEntry vb_cache_[kVbCacheEntries] = {};
+  uint32_t frame_counter_ = 0;
 
-  // Buffer de upload dinámico para índices
+  // Buffer de upload dinámico para índices (ring buffer por frame)
   Microsoft::WRL::ComPtr<ID3D12Resource> ib_upload_buffer_;
   uint8_t* ib_upload_ptr_ = nullptr;
   uint32_t ib_upload_size_ = 0;
+  uint32_t ib_offset_ = 0;
 
-  // Montículo de descriptores SRV para texturas
+  // Textura dummy 1x1 para descriptores SRV (t1..t128)
+  Microsoft::WRL::ComPtr<ID3D12Resource> dummy_texture_2d_;
+  Microsoft::WRL::ComPtr<ID3D12Resource> dummy_texture_3d_;
+  Microsoft::WRL::ComPtr<ID3D12Resource> dummy_texture_cube_;
+
+  // Montículo de descriptores SRV para texturas (128 texturas + slot 128 para t0: xe_mem RAW SRV)
   Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> srv_heap_;
   uint32_t srv_descriptor_size_ = 0;
 

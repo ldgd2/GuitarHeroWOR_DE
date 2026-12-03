@@ -1,0 +1,17 @@
+# Submenu MANO A MANO: el multijugador de WoR (lobby competitivo y partida en grupo) en la espalda del bajista.
+
+[pantalla]
+nombre     = manoamano
+padre      = mainmenu
+superficie = bajista
+camara     = descargas
+titulo     = "MANO A MANO"
+
+[opcion]
+texto    = qs 0x6e63fe63         # COMPETITIVO (lobby versus; el online va dentro)
+elegir   = main_menu_select_band_lobby lobby_mode = vs
+
+[opcion]
+texto    = qs 0x8a778398         # PARTIDA EN GRUPO
+elegir   = main_menu_select_freeplay
+zona_wor = si

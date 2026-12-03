@@ -43,6 +43,8 @@
 #include <rex/string/buffer.h>
 
 #include "hlsl_translator.h"
+#include "ref_interpreter.h"
+#include <rex/graphics/register_file.h>
 
 REXCVAR_DEFINE_STRING(dump_shaders, "", "GPU", "Path to dump shaders to");
 
@@ -345,6 +347,16 @@ class Player {
             ID3D11DepthStencilState* dss = nullptr, UINT stencil_ref = 0);
   void Export(ID3D11ShaderResourceView* srv, uint32_t w, uint32_t h, bool depth, const fs::path& path);
   void Count(const std::string& what) { ++notes_[what]; }
+  void CpuVs(Prog& vs, const std::vector<uint32_t>& idx, uint32_t prim);
+
+ public:
+  bool cpu_vs_ = false;
+  std::vector<uint8_t> cap_pages_ = std::vector<uint8_t>(kMemBytes >> 12, 0);   // paginas de 4 KB capturadas
+  void MarkCaptured(uint32_t a, uint32_t n) { for (uint32_t pg = a >> 12; n && pg <= ((a + n - 1) >> 12) && pg < cap_pages_.size(); ++pg) cap_pages_[pg] = 1; }
+  bool Captured(uint32_t a, uint32_t n) const { for (uint32_t pg = a >> 12; n && pg <= ((a + n - 1) >> 12); ++pg) if (pg >= cap_pages_.size() || !cap_pages_[pg]) return false; return true; }
+  uint32_t cpu_vs_lo_ = 0, cpu_vs_hi_ = 0;
+
+ private:
 
   Gpu& g_;
   uint32_t s_;
@@ -837,6 +849,70 @@ void Player::Export(ID3D11ShaderResourceView* srv, uint32_t w, uint32_t h, bool 
   ++exported_;
 }
 
+// ---- diagnostico: el shader de vertices en la CPU con el interprete de referencia (el mismo que valido el
+// traductor) sobre la memoria y los registros capturados. Si aqui ya sale basura, el fallo esta en los datos; si sale
+// bien y en pantalla no, en el camino de D3D11.
+namespace {
+struct PosSink : refcheck::RefInterpreter::ExportSink {
+  float pos[4] = {};
+  bool got = false;
+  void Export(ucode::ExportRegister r, const float* v, uint32_t m) override {
+    if (r != ucode::ExportRegister::kVSPosition) return;
+    for (int i = 0; i < 4; ++i) if (m & (1u << i)) pos[i] = v[i];
+    got = true;
+  }
+};
+}  // namespace
+void Player::CpuVs(Prog& vs, const std::vector<uint32_t>& idx, uint32_t prim) {
+  auto rf = std::make_unique<RegisterFile>();
+  std::memset(rf->values, 0, sizeof(rf->values));
+  for (uint32_t r = 0; r < regs_.size() && r < RegisterFile::kRegisterCount; ++r) rf->values[r] = regs_[r];
+  refcheck::RefInterpreter in(*rf, mem_.data(), kMemBytes);
+  PosSink sink;
+  in.SetExportSink(&sink);
+  in.SetShader(vs.shader->type(), vs.shader->ucode_dwords());
+  float lo[3] = {1e30f, 1e30f, 1e30f}, hi[3] = {-1e30f, -1e30f, -1e30f};
+  uint32_t n = 0, wild = 0, bad = 0;
+  std::string first;
+  for (uint32_t k = 0; k < idx.size() && n < 300; k += std::max<size_t>(1, idx.size() / 300)) {
+    if (idx[k] == 0xFFFFFFFFu) continue;
+    std::memset(in.temp_registers(), 0, sizeof(float) * 4 * xenos::kMaxShaderTempRegisters);
+    in.temp_registers()[0] = float(idx[k]);
+    sink.got = false;
+    in.Execute();
+    if (!sink.got) continue;
+    ++n;
+    const float w = sink.pos[3];
+    if (!std::isfinite(w) || std::fabs(w) < 1e-12f) { ++bad; continue; }
+    for (int i = 0; i < 3; ++i) {
+      const float c = sink.pos[i] / w;
+      lo[i] = std::min(lo[i], c), hi[i] = std::max(hi[i], c);
+    }
+    if (std::fabs(sink.pos[0] / w) > 4 || std::fabs(sink.pos[1] / w) > 4) ++wild;
+    if (n <= 3) first += fmt::format(" [i{} {:.3g} {:.3g} {:.3g} {:.3g}]", idx[k], sink.pos[0], sink.pos[1], sink.pos[2], w);
+  }
+  // datos de entrada: vertices (constantes de fetch del shader) y constantes de coma flotante
+  uint32_t imax = 0;
+  for (uint32_t i : idx) if (i != 0xFFFFFFFFu) imax = std::max(imax, i);
+  std::string vb;
+  for (const auto& b : vs.shader->vertex_bindings()) {
+    const uint32_t f0 = regs_[0x4800 + 2 * b.fetch_constant], f1 = regs_[0x4801 + 2 * b.fetch_constant];
+    const uint32_t addr = (f0 & ~3u) & (kMemBytes - 1), words = (f1 >> 2) & 0xFFFFFF;
+    const uint32_t cap = b.stride_words ? words / b.stride_words : 0;
+    vb += fmt::format(" [fc{} {:08X} {} palabras, paso {}, caben {} (max indice {}){}]", b.fetch_constant, addr, words,
+                      b.stride_words, cap, imax, Captured(addr, words * 4) ? "" : " SIN CAPTURAR");
+  }
+  uint32_t cbad = 0;
+  for (uint32_t c = 0; c < 256 * 4; ++c) {
+    float v;
+    std::memcpy(&v, &regs_[0x4000 + c], 4);
+    if (!std::isfinite(v) || std::fabs(v) > 1e6f) ++cbad;
+  }
+  log_.push_back(fmt::format("cpu-vs draw {} prim {} vs {:08X}: {} vertices, x {:.2f}..{:.2f} y {:.2f}..{:.2f} z {:.2f}..{:.2f}, "
+                             "lejos de pantalla {}, w malo {}{} | constantes raras {}{}",
+                             draws_, prim, active_[0], n, lo[0], hi[0], lo[1], hi[1], lo[2], hi[2], wild, bad, first, cbad, vb));
+}
+
 // ---- resolve: copia de EDRAM a textura (y borrado)
 void Player::Resolve() {
   ++resolves_;
@@ -865,6 +941,12 @@ void Player::Resolve() {
   if (resolves_ <= 3)
     log_.push_back(fmt::format("  rect: fetch0 {:08X} {:08X}, v = {} {} {} {} {} {}", f0, f1, v[0], v[1], v[2], v[3],
                                v[4], v[5]));
+  // capturas viejas: los vertices no se grabaron (todo ceros) -> el rectangulo es el destino entero
+  if (std::max({v[0], v[1], v[2], v[3], v[4], v[5]}) <= half + 1e-6f) {
+    const auto dpp = R<reg::RB_COPY_DEST_PITCH>();
+    x0 = 0, y0 = 0, x1 = int32_t(dpp.copy_dest_pitch), y1 = int32_t(dpp.copy_dest_height);
+    Count("resolve sin vertices (destino entero)");
+  }
   D3D11_RECT sc;
   if (!Scissor(sc)) return Count("resolve sin area");
   x0 = std::clamp(x0, int32_t(sc.left / s_), int32_t(sc.right / s_));
@@ -1017,14 +1099,34 @@ void Player::Draw(uint32_t init_v, const uint32_t* imm, uint32_t imm_words, bool
         std::memcpy(&v, mem_.data() + ((base + 4 * i) & (kMemBytes - 1)), 4);
         idx[i] = Swap(v, e);
       } else {
-        uint16_t v;
-        std::memcpy(&v, mem_.data() + ((base + 2 * i) & (kMemBytes - 1)), 2);
-        idx[i] = (e == 1) ? uint16_t(_byteswap_ushort(v)) : v;
+        // 16 bits con cualquier orden de la 360: se lee la palabra de 32 bits que la contiene y se elige la mitad
+        const uint32_t at = (base + 2 * i) & (kMemBytes - 1), w0 = at & ~3u;
+        uint32_t w;
+        std::memcpy(&w, mem_.data() + w0, 4);
+        if (e == 1) {   // 8in16
+          w = ((w & 0x00FF00FFu) << 8) | ((w >> 8) & 0x00FF00FFu);
+          idx[i] = (at & 2) ? w >> 16 : w & 0xFFFF;
+        } else if (e == 2) {   // 8in32: la mitad baja en memoria es la alta del valor
+          w = _byteswap_ulong(w);
+          idx[i] = (at & 2) ? w & 0xFFFF : w >> 16;
+        } else if (e == 3) {   // 16in32
+          idx[i] = (at & 2) ? w & 0xFFFF : w >> 16;
+        } else {
+          idx[i] = (at & 2) ? w >> 16 : w & 0xFFFF;
+        }
       }
     }
   }
+  // corte de tiras: el indice de reinicio (antes de sumar el desplazamiento) pasa a 0xFFFFFFFF, el de D3D11 con R32
+  const bool restart = R<reg::PA_SU_SC_MODE_CNTL>().multi_prim_ib_ena && init.source_select != xenos::SourceSelect::kAutoIndex;
+  const uint32_t rmask = i32 ? 0xFFFFFFu : 0xFFFFu, rval = regs_[uint32_t(reg::VGT_MULTI_PRIM_IB_RESET_INDX::register_index)] & rmask;
   const uint32_t ioff = regs_[0x2102];
-  for (uint32_t& i : idx) i += ioff;
+  uint32_t ncut = 0;
+  for (uint32_t& i : idx) {
+    if (restart && (i & rmask) == rval) { i = 0xFFFFFFFFu; ++ncut; continue; }
+    i += ioff;
+  }
+  if (ncut) Count("tiras con corte de indice");
 
   D3D11_PRIMITIVE_TOPOLOGY topo;
   bool rect = false, polygonal = true;
@@ -1052,6 +1154,7 @@ void Player::Draw(uint32_t init_v, const uint32_t* imm, uint32_t imm_words, bool
   if (idx.empty()) return;
 
   Prog* vs = GetProg(0);
+  if (vs && cpu_vs_ && draws_ >= cpu_vs_lo_ && draws_ <= cpu_vs_hi_) CpuVs(*vs, idx, prim);
   Prog* ps = mode == xenos::EdramMode::kColorDepth ? GetProg(1) : nullptr;
   if (!vs || (mode == xenos::EdramMode::kColorDepth && !ps)) return Count("draw sin shader");
 
@@ -1316,6 +1419,7 @@ bool Player::Run(const std::vector<uint8_t>& b) {
       bytes = std::min(bytes, kMemBytes - addr);
       std::memcpy(mem_.data() + addr, body + 8, bytes);
       dirty_.push_back({addr, bytes});
+      MarkCaptured(addr, bytes);
       for (auto it = tex_cache_.begin(); it != tex_cache_.end();) it = tex_cache_.erase(it);   // memoria nueva
     } else if (t == "CALL") {
       first_shaders = false;
@@ -1336,6 +1440,7 @@ bool Player::Run(const std::vector<uint8_t>& b) {
           const uint32_t pa = addr & (kMemBytes - 1), bytes = std::min<uint32_t>(n * 4, kMemBytes - pa);
           std::memcpy(mem_.data() + pa, body + p + 8, bytes);
           dirty_.push_back({pa, bytes});
+          MarkCaptured(pa, bytes);
         }
         std::vector<uint32_t> dw(n);
         for (uint32_t k = 0; k < n; ++k) dw[k] = Be(body + p + 8 + 4 * k);
@@ -1375,11 +1480,17 @@ int main(int argc, char** argv) {
   }
   uint32_t scale = 2;
   bool warp = false;
+  uint32_t cpuvs_lo = 0, cpuvs_hi = 0;
   fs::path in = argv[1], out;
   for (int i = 2; i < argc; ++i) {
     const std::string a = argv[i];
     if (a == "--scale" && i + 1 < argc) scale = std::clamp(uint32_t(std::stoul(argv[++i])), 1u, 4u);
     else if (a == "--out" && i + 1 < argc) out = argv[++i];
+    else if (a == "--cpuvs" && i + 1 < argc) {   // --cpuvs 1-40: shader de vertices en la CPU para esos draws
+      const std::string r = argv[++i];
+      const auto d = r.find('-');
+      cpuvs_lo = uint32_t(std::stoul(r.substr(0, d))), cpuvs_hi = d == std::string::npos ? cpuvs_lo : uint32_t(std::stoul(r.substr(d + 1)));
+    }
     else if (a == "--warp") warp = true;
   }
   if (out.empty()) out = in.parent_path() / fmt::format("{}_x{}", in.stem().string(), scale);
@@ -1398,6 +1509,7 @@ int main(int argc, char** argv) {
     return 2;
   }
   Player p(g, scale, out);
+  if (cpuvs_hi) p.cpu_vs_ = true, p.cpu_vs_lo_ = cpuvs_lo, p.cpu_vs_hi_ = cpuvs_hi;
   const auto t0 = std::chrono::steady_clock::now();
   if (!p.Run(b)) {
     fmt::print(stderr, "{}: no es una captura XFC1\n", in.string());

@@ -1,4 +1,5 @@
 // Inspector con varios elementos elegidos en la linea de tiempo.
+import { editGameCuts } from '../../camera/gamecams.js';
 import { changed, pushUndo, S } from '../../core/state.js';
 import { clearSelection, selList } from '../../core/selection.js';
 import { copySelection, deleteSelection, duplicateSelection, getLen, getT, movable, nudgeSelection, setLen, setT } from '../../timeline/edit.js';
@@ -6,9 +7,9 @@ import { Card, Field, Note, Num } from '../components/fields.jsx';
 import { toast } from '../overlay.js';
 import { Icon } from '../react.jsx';
 
-const TYPE_ES = { shot: 'toma(s) de camara', fx: 'efecto(s)', prop: 'objeto(s) 3D', pose: 'retoque(s) de pose', cam: 'corte(s) de camara del juego',
+const TYPE_ES = { take: 'toma(s) de captura', shot: 'toma(s) de camara', fx: 'efecto(s)', prop: 'objeto(s) 3D', pose: 'retoque(s) de pose', cam: 'corte(s) de camara del juego',
   note: 'nota(s)', event: 'evento(s)' };
-const RESIZABLE = new Set(['shot', 'fx', 'prop', 'pose', 'cam', 'note']);
+const RESIZABLE = new Set(['shot', 'fx', 'prop', 'pose', 'cam', 'note', 'take']);
 
 export function MultiSel() {
   const list = selList(), mv = movable();
@@ -26,6 +27,8 @@ export function MultiSel() {
         <Num value={+(t0 / 1000).toFixed(3)} step={0.1} min={0} onCommit={v => nudgeSelection(Math.round(v * 1000) - t0)} /></Field>
       <Field label="Igualar duracion (s)" hint="Misma duracion para todos los que tienen duracion">
         <Num value="" step={0.1} min={0.05} onCommit={v => v > 0 && all(() => { for (const x of mv) if (RESIZABLE.has(x.type)) setLen(x, v * 1000); })()} /></Field>
+      {by.cam > 0 && (<div className="row"><button className="primary" onClick={() => editGameCuts(list, { open: false })}
+        title="Cada corte del juego elegido pasa a ser una toma con claves editable">Editar {by.cam} corte(s) del juego con claves</button></div>)}
       <div className="row">
         <button title="Coloca cada uno justo despues del anterior, sin huecos" onClick={all(() => {
           const ord = [...mv].sort((a, b) => getT(a) - getT(b)); let t = getT(ord[0]);

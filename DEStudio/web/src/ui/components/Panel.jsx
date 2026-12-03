@@ -13,6 +13,7 @@ import { PropsPanel } from '../props/PropsPanel.jsx';
 import { CapturePanel } from '../capture/CapturePanel.jsx';
 import { CAP } from '../../capture/capture.js';
 import { PoseLayerItem } from '../inspector/PoseLayerItem.jsx';
+import { DefLoopItem, TakeItem } from '../inspector/TakeItem.jsx';
 import { MultiSel } from '../inspector/MultiSel.jsx';
 import { selList } from '../../core/selection.js';
 import { Icon, useBus, useLayoutEffect, useRef } from '../react.jsx';
@@ -21,7 +22,7 @@ import { Icon, useBus, useLayoutEffect, useRef } from '../react.jsx';
 const TABS = [['insp', 'Inspector', 'inspector'], null, ['cams', 'Camaras', 'cam'], ['fx', 'Efectos', 'fx'], ['props', 'Objetos 3D', 'cube'],
   null, ['band', 'Banda', 'band'], ['face', 'Captura', 'face'], null, ['view', 'Vista', 'view']];
 const BODY = { band: BandPanel, view: ViewPanel, cams: CamerasPanel, fx: FxPanel, props: PropsPanel, face: CapturePanel };
-const ITEM = { cam: CameraCut, note: NoteItem, event: EventItem, clipdef: ClipDef, pose: PoseLayerItem };
+const ITEM = { cam: CameraCut, note: NoteItem, event: EventItem, clipdef: ClipDef, pose: PoseLayerItem, take: TakeItem, defloop: DefLoopItem };
 
 function Inspector() {
   if (!S.proj) return <div className="empty"><p>Abre una cancion con el buscador de arriba.</p></div>;
@@ -40,7 +41,10 @@ function countOf(tab) {
   if (tab === 'cams') return `${(P.shots || []).length} tomas`;
   if (tab === 'fx') return `${(P.effects || []).length} efectos`;
   if (tab === 'props') return `${(P.props || []).length} objetos`;
-  if (tab === 'face') { const n = (P.capture?.face?.frames?.length || 0) + (P.capture?.body?.frames?.length || 0) || P.face?.frames?.length || 0; return n ? `${(n / 30).toFixed(1)} s grabados` : ''; }
+  if (tab === 'face') {
+    const cnt = k => Object.values(P.capture?.[k]?.roles || {}).reduce((s, x) => s + (x?.frames?.length || 0), 0) + (P.capture?.[k]?.frames?.length || 0);
+    const n = cnt('face') + cnt('body') || P.face?.frames?.length || 0; return n ? `${(n / 60).toFixed(1)} s grabados` : '';
+  }
   return '';
 }
 

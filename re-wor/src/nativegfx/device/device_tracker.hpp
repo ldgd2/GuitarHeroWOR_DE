@@ -36,6 +36,7 @@ class DeviceTracker {
   // Registro de oyentes (listeners)
   void AddListener(IDeviceEventListener* listener);
   void RemoveListener(IDeviceEventListener* listener);
+  bool HasListeners() const { return !listeners_.empty(); }
 
   // Metodos llamados desde los ganchos de ejecucion (d3d_tap / de_hooks)
   void OnD3DCall(const uint8_t* memory_base, uint32_t func, uint32_t dev_addr, const uint32_t args[8]);
@@ -53,7 +54,7 @@ class DeviceTracker {
  private:
   DeviceTracker() = default;
 
-  bool enabled_ = true;
+  bool enabled_ = false;
   float resolution_scale_ = 1.0f;
   DeviceReader reader_;
   std::vector<IDeviceEventListener*> listeners_;

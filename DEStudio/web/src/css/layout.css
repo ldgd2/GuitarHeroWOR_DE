@@ -16,6 +16,17 @@
 #ui-top button.ghost .ico { color: var(--muted); }
 #ui-top button.ghost:hover .ico { color: var(--text); }
 @media (max-width: 1500px) { #ui-top .lbl { display: none; } #ui-top button.primary .lbl { display: inline; } }
+/* en pantallas estrechas se encogen el buscador, el nombre y el escenario; los botones nunca salen de la barra y
+   "Compilar al juego" conserva su texto hasta el final */
+#ui-top > button, #ui-top > .tbDiv, #ui-top > .brand { flex-shrink: 0; }
+#ui-top > .songpick { flex-shrink: 1; min-width: 120px; }
+#ui-top > .songpick input { width: 100%; max-width: 280px; }
+#ui-top > .songname { flex-shrink: 2; }
+#ui-top > .venue { flex-shrink: 1; min-width: 0; }
+#ui-top > .venue select { min-width: 70px; }
+@media (max-width: 1250px) { #ui-top button.primary .lbl { display: none; } #ui-top button.build .lbl { display: inline; }
+  #ui-top .brand small, #ui-top .venue > span { display: none; } }
+@media (max-width: 900px) { #ui-top .songname { display: none; } }
 
 .songpick { position: relative; }
 .songpick input { width: 280px; padding-left: 30px; background: var(--bg); border-color: var(--line); }

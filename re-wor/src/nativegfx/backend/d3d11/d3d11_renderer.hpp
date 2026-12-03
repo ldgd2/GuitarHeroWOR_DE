@@ -71,9 +71,14 @@ class D3D11Renderer : public INativeRenderer {
   Microsoft::WRL::ComPtr<ID3D11Buffer> dynamic_ib_;
   uint32_t dynamic_ib_size_ = 0;
 
-  // Mascara de paginas de 64 KB subidas a guest_memory_buffer_ en el cuadro actual (512 MB = 8192 paginas = 128 uint64_t)
-  uint64_t uploaded_pages_mask_[128] = {};
-  std::vector<uint8_t> temp_upload_;
+  // Cache O(1) de buffers de vertices para evitar re-subidas redundantes
+  struct VbCacheEntry {
+    uint32_t phys_addr = 0;
+    uint32_t last_frame = 0;
+    uint64_t signature = 0;
+  };
+  static constexpr size_t kVbCacheEntries = 4096;
+  VbCacheEntry vb_cache_[kVbCacheEntries] = {};
 
   // Cache de versión de buffers de constantes para omitir UpdateSubresource idénticos sin coste de CPU
   uint32_t last_cb_version_[5] = {};

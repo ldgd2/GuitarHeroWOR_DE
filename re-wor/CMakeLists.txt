@@ -65,8 +65,10 @@ set(REWOR_SOURCES
     src/de/controls_menu.cpp
     src/de/frame_pacing.cpp
     src/de/engine_fixes.cpp
+    src/de/disc_error_guard.cpp
     src/de/language.cpp
     src/de/edfx.cpp
+    src/de/battle_input.cpp
     src/de/ui3d.cpp
     src/de/wui_vm.cpp
     src/de/wui_stdlib.cpp
@@ -106,6 +108,7 @@ set(REWOR_SOURCES
     src/diagnostics/hang_watchdog.cpp
     src/mods/mod_vfs.cpp
     src/mods/vfs_mod_loader.cpp
+    src/plugins/ui_skin_replacer/ui_skin_replacer.cpp
 )
 
 # Hooks experimentales que REEMPLAZAN funciones originales del juego
@@ -284,6 +287,8 @@ if(WIN32)
     add_executable(xfcplay EXCLUDE_FROM_ALL
         tools/xfcplay/xfcplay.cpp
         tools/xenos2hlsl/hlsl_translator.cpp
+        tools/xenos2hlsl/ref_interpreter.cpp
+        ${REXSDK_DIR}/src/graphics/register_file.cpp
         ${XENOS2HLSL_SDK_SOURCES})
     target_include_directories(xfcplay PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tools/xenos2hlsl)
     target_link_libraries(xfcplay PRIVATE rex::core d3d11 d3dcompiler dxgi windowscodecs ole32)

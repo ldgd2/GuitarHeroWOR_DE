@@ -5,7 +5,9 @@
 // funcionando con S.sel como antes).
 import { emit, S } from './state.js';
 
-export const same = (a, b) => !!a && !!b && a.type === b.type && a.track === b.track && a.i === b.i && a.key === b.key && a.id === b.id;
+// las tomas se numeran por musico: la toma 1 del guitarrista no es la del bajista (kind / role)
+export const same = (a, b) => !!a && !!b && a.type === b.type && a.track === b.track && a.i === b.i && a.key === b.key && a.id === b.id
+  && a.kind === b.kind && a.role === b.role;
 export function selList() {
   if (!S.sel) return [];
   if (S.multi?.length > 1 && S.multi.some(x => same(x, S.sel))) return S.multi;

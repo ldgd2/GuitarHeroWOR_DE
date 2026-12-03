@@ -1,6 +1,7 @@
 // nativegfx/device/device_tracker.cpp
 // Implementacion del coordinador de seguimiento del dispositivo D3D.
 #include "nativegfx/device/device_tracker.hpp"
+#include "nativegfx/full/gpu_decoupler.hpp"
 
 #include <algorithm>
 
@@ -17,6 +18,7 @@ void DeviceTracker::AddListener(IDeviceEventListener* listener) {
   if (it == listeners_.end()) {
     listeners_.push_back(listener);
   }
+  enabled_ = true;
 }
 
 void DeviceTracker::RemoveListener(IDeviceEventListener* listener) {
@@ -24,13 +26,20 @@ void DeviceTracker::RemoveListener(IDeviceEventListener* listener) {
   if (it != listeners_.end()) {
     listeners_.erase(it);
   }
+  if (listeners_.empty()) {
+    enabled_ = false;
+  }
 }
 
 void DeviceTracker::OnD3DCall(const uint8_t* memory_base, uint32_t func, uint32_t dev_addr, const uint32_t args[8]) {
-  if (!enabled_ || !memory_base || dev_addr < 0x00010000) return;
+  if (!enabled_ || !memory_base) return;
 
-  // Actualizar los registros del lector desde la memoria del dispositivo huésped
+  // Actualizar solo los bloques de registros que cambiaron en el dispositivo huésped
   reader_.UpdateFromDevice(memory_base, dev_addr);
+
+  if (GpuDecoupler::Instance().ShouldBypassPm4Processing()) {
+    GpuDecoupler::Instance().RecordBypassedPacket(func == 0x822E4538 ? 0x36 : 0x22, 4);
+  }
 
   if (func == 0x822E4538) {
     // Resolve (copia de superficie a textura)

@@ -42,6 +42,7 @@ struct ModInfo {
   std::string version;
   std::string description;
   std::string type = "other";  // skin | music | song | highway | character | ui | other
+  std::string exclusive;       // mod.toml: exclusivo. De cada grupo solo puede haber un mod activo (p. ej. "interfaz")
   bool enabled = true;
   bool has_manifest = false;
   size_t file_count = 0;

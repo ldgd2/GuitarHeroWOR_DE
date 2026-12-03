@@ -38,6 +38,9 @@ SECTIONS = ["Intro", "blackout", "flare", "strobe", "wash", "prelude", "expositi
 FALLBACK = {"Pyro": ["flare", "climax"], "silhouette": ["blackout", "exposition"], "starpower": ["climax", "flare"],
             "band_lobby": ["exposition", "prelude"], "menu": ["exposition", "prelude"]}
 PROCESSOR = {"blackout": "Blackout_Generic", "flare": "Flare_Generic", "strobe": "Strobe_Generic"}
+# Alcance maximo (atenuacion fin, m) por tipo de luz: el mayor de los .snp de WoR (ambient 92 en z_festival,
+# dir 175 en z_punkstage; puntuales y focos no pasan de ~60). Ver _record.
+MAX_ATTEN = {K["Ambient"]: 92.0, k("dir"): 175.0, None: 60.0}
 
 
 def _f(v) -> float:
@@ -155,6 +158,13 @@ def _record(light: Light, e: QbStruct | None, off: bool = False) -> bytes:
         if e.get(K["Hotspot"]) is not None and light.kind not in (K["Ambient"], K["Point"]):
             hs = _f(e.get(K["Hotspot"]))
             fd = _f(e.get(K["Field"], 0))
+    # WT da a sus luces Ambient/Direct alcances de 200-2000 m; WoR dibuja cada luz en el rectangulo de pantalla
+    # que cubre su alcance, asi que con esos valores salen rectangulos gigantes de color (cambian con el
+    # lightshow) y todo el escenario blanco. Se limitan al maximo que usan las zonas de WoR.
+    cap = MAX_ATTEN.get(light.kind, MAX_ATTEN[None])
+    if a1 > cap:
+        a0 = min(a0, cap * a0 / a1) if a1 > 0 else a0
+        a1 = cap
     return wor_snp.light_record(light.key, light.pos, light.quat, col, inten, spec, a0, a1, hs, fd)
 
 
@@ -300,14 +310,46 @@ def crowd_billboards(zone: str) -> set[int]:
     return {k(f"{zl}_{p}crowd_billboard_{i:02d}") for p in ("", "ven_") for i in range(1, 10)}
 
 
+# Plantillas de material de WT que WoR dibuja como rectangulos gigantes de colores. 0x379BED00: los destellos
+# que el lightshow enciende con la musica (<zona>_GFX_FX_SunFlare_NN de z_newyork, GFX_Flare_FlareN de diner,
+# fairgrounds, garage, pub, military). Identificados en el juego ocultandolos en vivo (Invisible name=...).
+HIDE_TEMPLATES = {0x379BED00}
+
+
+def hidden_at_start(pak: bytes) -> set[int]:
+    """Sectores de nodos LevelGeometry sin CreatedAtStart en los NodeArray de la zona. En WT no se ven hasta que
+    un script los crea (las pantallas del escenario de cada estado del lightshow, z_newyork_g_TK_screen_*, los
+    destellos GFX_FX_SunFlare...); WoR dibuja todos los sectores de la escena, y salen todos a la vez como
+    rectangulos gigantes de colores que cambian con la musica."""
+    cls, geo, cas, nm = k("class"), k("levelgeometry"), k("createdatstart"), k("name")
+    out = set()
+    for e in wor_pak.read_pak(pak)[0]:
+        if not _is_qb(e.data):
+            continue
+        try:
+            q = QbFile(e.data)
+        except Exception:
+            continue
+        for it in q.items:
+            if not (isinstance(it.value, QbArray) and it.value.elem == "struct"):
+                continue
+            for node in it.value.values:
+                if node.get(cls) != geo or node.get(nm) is None:
+                    continue
+                if not any(m.name == cas or (m.kind.startswith("qbkey") and m.value == cas) for m in node.members):
+                    out.add(node.get(nm))
+    return out
+
+
 def prepare_zone(pak: bytes, zone: str = "") -> tuple[bytes, int]:
     """Deja un pak de zona de GHWT/customs en un estado que WoR puede cargar:
     - sin comprimir: un pak CHNK que no esta en compress.toc cierra el juego al cargarlo (sub_825AB308);
     - con las mallas (.scn/.skin/.mdl) de WT convertidas al formato de WoR (gh_scene.wt_to_wor). Sin
       convertir, WoR las lee con su disposicion: no se dibujan y las .skin corrompen la memoria;
     - compacto y por debajo de ZONE_MAX: si no cabe, sin los .wav (sonido ambiente de la zona).
+    - sin los sectores que en WoR salen como planos gigantes (crowd_billboards y HIDE_TEMPLATES).
     Devuelve (pak, mallas convertidas)."""
-    from gh_scene import blank_sectors, detect, wt_to_wor
+    from gh_scene import blank_sectors, detect, layout, materials, sectors_using_templates, wt_to_wor
     hide = crowd_billboards(zone) if zone else set()
     d = wor_pak.dechnk(pak)
     mesh_types = {k(".scn"), k(".skin"), k(".mdl")}
@@ -320,8 +362,16 @@ def prepare_zone(pak: bytes, zone: str = "") -> tuple[bytes, int]:
         if t in mesh_types:
             data = d[off + o: off + o + size]
             if detect(data) == "wt":
-                conv[full] = blank_sectors(wt_to_wor(data), hide)[0]
+                conv[full] = wt_to_wor(data)
         off += 32
+    hide |= hidden_at_start(d)
+    # los materiales pueden estar en otra escena del pak que la malla que los usa
+    mat_tpl = {}
+    for data in conv.values():
+        mat_tpl.update({c: tpl for c, tpl, _ in materials(data, layout(data))})
+    for data in conv.values():
+        hide |= sectors_using_templates(data, mat_tpl, HIDE_TEMPLATES)
+    conv = {full: blank_sectors(data, hide)[0] for full, data in conv.items()}
     out = wor_pak.compact_pak(d, conv)
     if len(out) > ZONE_MAX - 1_000_000:   # margen para las luces que se anaden despues
         out = wor_pak.compact_pak(d, conv, drop_types={k(".wav")})

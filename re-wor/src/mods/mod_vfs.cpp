@@ -3,6 +3,7 @@
 #include "core/path_resolver.hpp"
 #include "core/crash_handler.hpp"
 #include "de/mod_manager.hpp"
+#include "de/de_config.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -205,19 +206,54 @@ class ModOverlayDevice : public rex::filesystem::Device {
         }
         return true;
       };
-      if (pak_mods_device_ && (ends_with(filename, ".pak.xen") || ends_with(filename, ".pab.xen"))) {
-        if (auto* entry = pak_mods_device_->ResolvePath(filename)) {
-          if (!(entry->attributes() & rex::system::X_FILE_ATTRIBUTE_DIRECTORY)) {
-            re_wor::core::log_trace_message("[ModVFS] PAK mod override: " + std::string(path) + " -> " + entry->absolute_path());
-            return entry;
+      if ((ends_with(filename, ".pak.xen") || ends_with(filename, ".pab.xen") || ends_with(filename, ".tex.xen"))) {
+        if (pak_mods_device_) {
+          if (auto* entry = pak_mods_device_->ResolvePath(filename)) {
+            if (!(entry->attributes() & rex::system::X_FILE_ATTRIBUTE_DIRECTORY)) {
+              re_wor::core::log_trace_message("[ModVFS] PAK mod override: " + std::string(path) + " -> " + entry->absolute_path());
+              return entry;
+            }
+          }
+          // Buscar en characters, song, songs, venues
+          for (const char* sub : {"characters", "song", "songs", "venues"}) {
+            std::string sub_path = std::string(sub) + "/" + std::string(filename);
+            if (auto* entry = pak_mods_device_->ResolvePath(sub_path)) {
+              if (!(entry->attributes() & rex::system::X_FILE_ATTRIBUTE_DIRECTORY)) {
+                re_wor::core::log_trace_message("[ModVFS] PAK mod override (" + std::string(sub) + "): " + std::string(path) + " -> " + entry->absolute_path());
+                return entry;
+              }
+            }
           }
         }
-        for (const char* sub : {"characters", "song", "venues"}) {
-          std::string sub_path = std::string(sub) + "/" + std::string(filename);
-          if (auto* entry = pak_mods_device_->ResolvePath(sub_path)) {
-            if (!(entry->attributes() & rex::system::X_FILE_ATTRIBUTE_DIRECTORY)) {
-              re_wor::core::log_trace_message("[ModVFS] PAK mod override (" + std::string(sub) + "): " + std::string(path) + " -> " + entry->absolute_path());
-              return entry;
+
+        // Selector seguro de UI: busca en mods/ui/<ui_theme>/ con subcarpetas centralizadas
+        std::string active_theme;
+        {
+          std::lock_guard cfg_lock(re_wor::de::Mutex());
+          active_theme = re_wor::de::Get().game.ui_theme;
+        }
+        if (!active_theme.empty()) {
+          // 1. Probar en mods/ (mods_device_) con estructura centralizada de subcarpetas
+          if (mods_device_) {
+            for (const char* sub : {"highways", "hud", "menus", "notes", "sprites", "sfx", ""}) {
+              std::string rel_sub = std::string(sub).empty() ? "" : (std::string(sub) + "/");
+              std::string theme_path = "ui/" + active_theme + "/" + rel_sub + std::string(filename);
+              if (auto* entry = mods_device_->ResolvePath(theme_path)) {
+                if (!(entry->attributes() & rex::system::X_FILE_ATTRIBUTE_DIRECTORY)) {
+                  re_wor::core::log_trace_message("[ModVFS] UI Theme override (mods/ui/" + active_theme + "/" + rel_sub + "): " + std::string(path) + " -> " + entry->absolute_path());
+                  return entry;
+                }
+              }
+            }
+          }
+          // 2. Probar en assets/data/pak/mods/ui/<ui_theme>/
+          if (pak_mods_device_) {
+            std::string theme_path = "ui/" + active_theme + "/" + std::string(filename);
+            if (auto* entry = pak_mods_device_->ResolvePath(theme_path)) {
+              if (!(entry->attributes() & rex::system::X_FILE_ATTRIBUTE_DIRECTORY)) {
+                re_wor::core::log_trace_message("[ModVFS] PAK mod override (ui/" + active_theme + "): " + std::string(path) + " -> " + entry->absolute_path());
+                return entry;
+              }
             }
           }
         }

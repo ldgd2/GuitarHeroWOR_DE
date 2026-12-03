@@ -1,0 +1,14 @@
+schema_version = "1.0.0"
+
+id = "wor_bridge"
+version = "1.0.0"
+name = "WoR Bridge"
+tagline = "Modelos, particulas, focos, camaras y efectos para canciones de WoR"
+maintainer = "re-wor"
+type = "add-on"
+blender_version_min = "4.2.0"
+license = ["SPDX:GPL-3.0-or-later"]
+tags = ["Import-Export"]
+
+[permissions]
+files = "Lee el proyecto re-wor y escribe los extras en el mod de la cancion"

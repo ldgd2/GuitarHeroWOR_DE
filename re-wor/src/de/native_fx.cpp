@@ -369,7 +369,105 @@ void TickLetterbox(uint8_t* base, const std::vector<edfx::FxState>& fx) {
 
 // ---------------------------------------------------------------------------------------------------------
 // Objetos nativos
-struct Live { std::string kind; uint32_t key; };
+struct Live { std::string kind; uint32_t key; float p0[3] = {}, q0[4] = {0, 0, 0, 1}; bool checked = false; int age = 0; };
+
+// ---- objetos animados (claves "nkey" del .edfx) ----
+// MoveNode (CFunc 82501590) mueve un objeto asi: lo busca por nombre en el gestor de objetos (sub_82481430 con
+// *0x8298E85C) y escribe la posicion (vec4) en objeto+0x80. Se hace lo mismo cada frame. El giro: la matriz del
+// objeto va justo antes (filas de 16 bytes en +0x40/+0x50/+0x60); no se escribe hasta comprobar, con un objeto
+// recien creado con giro conocido, que esas filas coinciden con el (si no, solo se mueve la posicion).
+extern "C" void sub_82481430(PPCContext& __restrict ctx, uint8_t* base);   // gestor de objetos: buscar por nombre
+constexpr uint32_t kObjManager = 0x8298E85C;
+constexpr uint32_t kObjPos = 0x80, kObjRows = 0x40;
+bool g_move_off = false;
+int g_rot_mode = 0;   // 0 sin decidir, 1 filas = ejes locales en el mundo (columnas de R), 2 filas = filas de R, -1 no
+bool g_rows_seen = false;   // la matriz del objeto esta en +0x40 (comprobado con un giro simetrico: orden sin decidir)
+
+uint32_t FindObject(PPCContext& ctx, uint8_t* base, uint32_t key) {
+  const uint32_t mgr = Get32(base, kObjManager);
+  if (!GuestPtr(mgr)) return 0;
+  uint32_t o = 0;
+  const uint32_t r[2] = {mgr, key};
+  if (!CallGuestRaw(sub_82481430, ctx, base, g_sp, r, 2, &o)) { ++g_faults; return 0; }
+  return GuestPtr(o) ? o : 0;
+}
+
+void QuatToMat(const float q[4], float R[3][3]) {   // R lleva un vector local al mundo
+  const float x = q[0], y = q[1], z = q[2], w = q[3];
+  R[0][0] = 1 - 2 * (y * y + z * z); R[0][1] = 2 * (x * y - z * w);     R[0][2] = 2 * (x * z + y * w);
+  R[1][0] = 2 * (x * y + z * w);     R[1][1] = 1 - 2 * (x * x + z * z); R[1][2] = 2 * (y * z - x * w);
+  R[2][0] = 2 * (x * z - y * w);     R[2][1] = 2 * (y * z + x * w);     R[2][2] = 1 - 2 * (x * x + y * y);
+}
+
+// Lectura protegida de la pose guardada en el objeto (por si el puntero ya no vale)
+bool ReadPose(const uint8_t* base, uint32_t o, float rows[3][3], float pos[3]) {
+  __try {
+    for (int i = 0; i < 3; ++i) for (int j = 0; j < 3; ++j) rows[i][j] = BeF(base + o + kObjRows + 16 * i + 4 * j);
+    for (int j = 0; j < 3; ++j) pos[j] = BeF(base + o + kObjPos + 4 * j);
+  } __except (1) {
+    return false;
+  }
+  return true;
+}
+
+bool WritePose(uint8_t* base, uint32_t o, const float p[3], const float R[3][3], int mode) {
+  __try {
+    for (int j = 0; j < 3; ++j) PutBeF(base + o + kObjPos + 4 * j, p[j]);
+    if (mode > 0)
+      for (int i = 0; i < 3; ++i) for (int j = 0; j < 3; ++j) PutBeF(base + o + kObjRows + 16 * i + 4 * j, mode == 1 ? R[j][i] : R[i][j]);
+  } __except (1) {
+    return false;
+  }
+  return true;
+}
+
+// Primera vez que se mueve un objeto: su pose guardada tiene que ser la de su creacion
+void Calibrate(uint8_t* base, uint32_t o, Live& l) {
+  l.checked = true;
+  float rows[3][3], pos[3], R[3][3];
+  if (!ReadPose(base, o, rows, pos)) { g_move_off = true; return; }
+  float dp = 0;
+  for (int j = 0; j < 3; ++j) dp = std::max(dp, std::fabs(pos[j] - l.p0[j]));
+  if (dp > 0.02f) {
+    g_move_off = true;
+    TRACE("[NativeFX] la posicion del objeto no esta en +0x80 (" << pos[0] << "," << pos[1] << "," << pos[2]
+          << " en vez de " << l.p0[0] << "," << l.p0[1] << "," << l.p0[2] << "): animacion desactivada");
+    return;
+  }
+  if (g_rot_mode != 0) return;
+  QuatToMat(l.q0, R);
+  float dc = 0, dr = 0, asym = 0;
+  for (int i = 0; i < 3; ++i)
+    for (int j = 0; j < 3; ++j) {
+      dc = std::max(dc, std::fabs(rows[i][j] - R[j][i]));
+      dr = std::max(dr, std::fabs(rows[i][j] - R[i][j]));
+      asym = std::max(asym, std::fabs(R[i][j] - R[j][i]));
+    }
+  if (asym < 0.2f) {   // giro casi simetrico: confirma donde esta la matriz pero no si va por filas o columnas
+    if (dc < 0.03f) g_rows_seen = true;
+    else { g_rot_mode = -1; TRACE("[NativeFX] +0x40 no tiene la matriz del objeto: solo se animara la posicion"); }
+    return;
+  }
+  g_rot_mode = dc < 0.03f ? 1 : dr < 0.03f ? 2 : -1;
+  TRACE("[NativeFX] matriz del objeto en +0x40: " << (g_rot_mode == 1 ? "ejes locales por filas" : g_rot_mode == 2 ? "filas de R"
+        : "no coincide con su giro: solo se animara la posicion")
+        << " (filas " << rows[0][0] << " " << rows[0][1] << " " << rows[0][2] << " / " << rows[1][0] << " " << rows[1][1] << " "
+        << rows[1][2] << " / " << rows[2][0] << " " << rows[2][1] << " " << rows[2][2] << ")");
+}
+
+void MoveLive(PPCContext& ctx, uint8_t* base, Live& l, const edfx::NativeItem& it) {
+  if (g_move_off || l.kind == "pfx") return;
+  const uint32_t o = FindObject(ctx, base, l.key);
+  if (!o) return;
+  if (!l.checked) Calibrate(base, o, l);
+  if (g_move_off) return;
+  float R[3][3];
+  QuatToMat(it.q, R);
+  // sin decidir el orden (solo se han visto giros simetricos): filas = ejes locales, como Mth::Matrix de Neversoft.
+  // Sin haber visto la matriz en su sitio no se escribe el giro (solo la posicion).
+  const int mode = g_rot_mode > 0 ? g_rot_mode : (g_rot_mode == 0 && g_rows_seen ? 1 : 0);
+  if (!WritePose(base, o, it.p, R, mode)) g_move_off = true;
+}
 std::map<int, Live> g_live;
 std::string g_live_song;
 double g_last_ms = 0;
@@ -386,6 +484,8 @@ const Housing kHousings[] = {
     {"GO_LightHousing02_Small01", "LightHousings\\GO_LightHousing02_Small01\\GO_LightHousing02_Small01.mdl"},
     {"GO_NoHousing01", "LightHousings\\GO_NoHousing01\\GO_NoHousing01.mdl"},
 };
+
+bool IsSongAsset(const std::string& a) { return a.rfind("song:", 0) == 0; }
 
 void GameObjectBase(Params& p, uint32_t key, const edfx::NativeItem& it) {
   const float s = it.q[3] < 0 ? -1.f : 1.f;   // el motor guarda x, y, z (w implicito, positivo)
@@ -451,8 +551,12 @@ bool CreateNative(PPCContext& ctx, uint8_t* base, const edfx::NativeItem& it, ui
   }
   if (it.kind == "model") {
     // recurso: "Ruta\\Modelo.skin" o "zona:Ruta\\Modelo.skin" (solo si ese escenario esta cargado)
+    // "song:Ruta\\Modelo.skin": modelo metido en el pak de la cancion (tools/wtde2wor/song_extras.py); el pak de
+    // la cancion que suena siempre esta cargado
     std::string path = it.asset;
-    if (const auto c = path.find(':'); c != std::string::npos && c > 1) {
+    if (IsSongAsset(path)) {
+      path = path.substr(5);
+    } else if (const auto c = path.find(':'); c != std::string::npos && c > 1) {
       if (!edfx::ZoneLoaded(path.substr(0, c))) return false;
       path = path.substr(c + 1);
     }
@@ -500,6 +604,12 @@ void TickObjects(PPCContext& ctx, uint8_t* base, bool has_stage) {
   double ms = 0;
   std::vector<edfx::NativeItem> items;
   const bool clock = edfx::NativeNow(song, ms, items);
+  // Modelos del pak de la cancion ("song:..."): solo viven mientras la cancion suena. En pausa, al terminar o al
+  // fallar se destruyen (y se vuelven a crear al seguir): nunca quedan vivos cuando el juego descarga el pak de la
+  // cancion (salir al menu pasa siempre por la pausa o por el final).
+  if (!edfx::SongPlaying())
+    items.erase(std::remove_if(items.begin(), items.end(), [](const edfx::NativeItem& n) { return IsSongAsset(n.asset); }),
+                items.end());
   if (!has_stage) {                 // sin escenario el motor ya destruyo todo lo que habia en el
     g_live.clear();
     g_heap.cur = g_heap.start;
@@ -526,7 +636,12 @@ void TickObjects(PPCContext& ctx, uint8_t* base, bool has_stage) {
     const int faults0 = g_faults.load();
     const bool ok = CreateNative(ctx, base, it, key);
     ++made;
-    g_live[it.id] = {it.kind, key};   // aunque no se cree: no se reintenta cada frame
+    Live lv{it.kind, key};            // aunque no se cree: no se reintenta cada frame
+    std::memcpy(lv.p0, it.p, sizeof(lv.p0));
+    std::memcpy(lv.q0, it.q, sizeof(lv.q0));
+    if (lv.q0[3] < 0) for (float& v : lv.q0) v = -v;   // el motor guarda el giro con w positivo
+    lv.checked = !ok;
+    g_live[it.id] = lv;
     static int logs = 0;
     if (logs++ < 40)
       TRACE("[NativeFX] objeto nativo " << it.kind << " '" << it.asset << "' en (" << it.p[0] << "," << it.p[1] << ","
@@ -536,6 +651,16 @@ void TickObjects(PPCContext& ctx, uint8_t* base, bool has_stage) {
       TRACE("[NativeFX] el motor fallo al crear un objeto: objetos nativos desactivados en esta sesion");
       return;
     }
+  }
+  // objetos animados: su pose de este ms (los que se acaban de crear ya estan en ella)
+  for (const auto& it : items) {
+    if (!it.anim) continue;
+    auto lv = g_live.find(it.id);
+    if (lv == g_live.end() || g_move_off) continue;
+    if (lv->second.age < 3) { ++lv->second.age; continue; }   // recien creado: el motor lo termina de colocar
+    const int f0 = g_faults.load();
+    MoveLive(ctx, base, lv->second, it);
+    if (g_faults.load() != f0) { g_move_off = true; TRACE("[NativeFX] fallo al buscar un objeto: animacion desactivada"); }
   }
 }
 

@@ -1,0 +1,16 @@
+# Guitar Hero: Metallica. Hecha con la lista de nombres del juego (tools/ghsdk, ghm_keys.txt), SIN probar con sus
+# archivos: cuando los tengas, ejecuta primero  port_gh_ui.py --data <carpeta> --inventario
+#
+# Segun esa lista tiene con el mismo nombre todo el HUD, todas las plantillas del menu, la sala entera y casi toda la
+# lista. No tiene: menu_pause_bg, menu_pause_bg_overlay, new_bio_bg, setlist_B_list_divider_R,
+# song_complete_leather_shape. Si en el inventario aparece con que los sustituye, ponlo en [nombres].
+nombre = "Guitar Hero: Metallica"
+tema = "GH_Metallica"
+hereda = "world_tour"
+reconocer = ["z_forum", "z_donnington", "z_tushino", "z_stone", "z_icecave", "z_meadowlands", "z_justice"]
+
+[textos]
+entrada = "PULSA UN BOTÓN PARA EMPEZAR"
+
+# nombre de World Tour = nombre en este juego (o varios, por orden de preferencia)
+[nombres]

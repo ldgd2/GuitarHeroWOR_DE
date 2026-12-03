@@ -137,6 +137,11 @@ def build(src_pak: Path, src_pab: Path, pieces: list[tuple[str, str, bytes]], ou
     last.off = end
     index = b"".join(r.pack() for r in rows) + last.pack()
     index += bytes((-len(index)) % 0x1000) if len(index) % 0x1000 else b""
+    if len(index) > len(pak):
+        # sospecha (2026-11-30): el juego cae al arrancar (AV en sub_825CCF88) cuando el indice pasa del
+        # tamano del original (221184 bytes); con 32 personajes cabe y con 33 no. Sin confirmar.
+        print(f"  AVISO cas_pieces: el indice ({len(index)} bytes, {len(rows)} piezas) supera el original "
+              f"({len(pak)} bytes); el juego puede cerrarse al arrancar. Registra menos personajes.")
     index = index.ljust(max(len(index), len(pak)), b"\0")
     tmp.replace(out_pab)
     out_pak.write_bytes(index)

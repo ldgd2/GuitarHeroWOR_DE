@@ -2,6 +2,7 @@
 // Implementacion del dispositivo D3D11 nativo.
 #ifdef _WIN32
 #include "nativegfx/backend/d3d11/d3d11_device.hpp"
+#include <dxgi1_6.h>
 
 namespace re_wor::nativegfx {
 
@@ -29,6 +30,29 @@ bool D3D11DeviceContext::Initialize(void* hwnd, uint32_t width, uint32_t height)
   };
   D3D_FEATURE_LEVEL obtained_level;
 
+  // Seleccionar el adaptador DXGI de ALTO RENDIMIENTO (GPU dedicada en sistemas híbridos / Optimus)
+  ComPtr<IDXGIFactory4> factory;
+  CreateDXGIFactory2(0, IID_PPV_ARGS(&factory));
+  ComPtr<IDXGIAdapter1> chosen_adapter;
+  if (factory) {
+    ComPtr<IDXGIFactory6> factory6;
+    factory.As(&factory6);
+    for (UINT idx = 0;; ++idx) {
+      ComPtr<IDXGIAdapter1> cand;
+      HRESULT enum_hr = factory6
+          ? factory6->EnumAdapterByGpuPreference(idx, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE, IID_PPV_ARGS(&cand))
+          : factory->EnumAdapters1(idx, &cand);
+      if (enum_hr != S_OK || !cand) break;
+      DXGI_ADAPTER_DESC1 desc = {};
+      if (SUCCEEDED(cand->GetDesc1(&desc)) && (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) == 0) {
+        chosen_adapter = cand;
+        break;
+      }
+    }
+  }
+  IDXGIAdapter* adapter_ptr = chosen_adapter.Get();
+  D3D_DRIVER_TYPE drv_type = adapter_ptr ? D3D_DRIVER_TYPE_UNKNOWN : D3D_DRIVER_TYPE_HARDWARE;
+
   if (hwnd) {
     DXGI_SWAP_CHAIN_DESC scd = {};
     scd.BufferCount = 2;
@@ -45,8 +69,8 @@ bool D3D11DeviceContext::Initialize(void* hwnd, uint32_t width, uint32_t height)
     scd.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
 
     HRESULT hr = D3D11CreateDeviceAndSwapChain(
-        nullptr,
-        D3D_DRIVER_TYPE_HARDWARE,
+        adapter_ptr,
+        drv_type,
         nullptr,
         create_flags,
         feature_levels,
@@ -62,8 +86,8 @@ bool D3D11DeviceContext::Initialize(void* hwnd, uint32_t width, uint32_t height)
       // Fallback a swapchain tradicional si FLIP_DISCARD no esta disponible
       scd.SwapEffect = DXGI_SWAP_EFFECT_DISCARD;
       hr = D3D11CreateDeviceAndSwapChain(
-          nullptr,
-          D3D_DRIVER_TYPE_HARDWARE,
+          adapter_ptr,
+          drv_type,
           nullptr,
           create_flags,
           feature_levels,
@@ -77,8 +101,8 @@ bool D3D11DeviceContext::Initialize(void* hwnd, uint32_t width, uint32_t height)
       if (FAILED(hr)) {
         // Fallback a nivel de características 11.0 estándar
         hr = D3D11CreateDeviceAndSwapChain(
-            nullptr,
-            D3D_DRIVER_TYPE_HARDWARE,
+            adapter_ptr,
+            drv_type,
             nullptr,
             0,
             &feature_levels[1],
@@ -95,8 +119,8 @@ bool D3D11DeviceContext::Initialize(void* hwnd, uint32_t width, uint32_t height)
   } else {
     // Modo offscreen (headless / render target en memoria)
     HRESULT hr = D3D11CreateDevice(
-        nullptr,
-        D3D_DRIVER_TYPE_HARDWARE,
+        adapter_ptr,
+        drv_type,
         nullptr,
         create_flags,
         feature_levels,

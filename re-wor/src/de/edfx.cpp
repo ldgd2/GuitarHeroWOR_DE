@@ -13,6 +13,9 @@
 //   prop <ms> <duracion ms>                     objeto 3D (solo se ve durante las tomas del editor)
 //   tri ax ay az bx by bz cx cy cz rrggbbaa     triangulo del objeto anterior (mundo)
 //   text <ms> <duracion ms> x y z alto rrggbbaa <texto...>
+//   fk <canal> <ms> <curva> <valor>             clave del "fx" anterior (canal amount = intensidad; curva 0 suave 1 lineal 2 salto)
+//   nkey <ms> x y z qx qy qz qw                 clave de movimiento del "native" anterior (ms de la cancion;
+//                                               entre claves, interpolacion lineal; el editor las muestrea)
 #include "de/edfx.hpp"
 #include "de/cam_watch.hpp"
 #include "de/render_sandbox.hpp"
@@ -45,17 +48,34 @@ using Clock = std::chrono::steady_clock;
 
 struct Key { double t; float p[3]; float q[4]; float hfov; };
 struct Shot { double t, dur; std::vector<Key> keys; };
+// clave de un canal de un efecto (fk): ms desde el inicio del efecto, curva hasta la siguiente (0 suave, 1 lineal,
+// 2 salto) y valor. Canal "amount" = intensidad; el resto, el ajuste del mismo nombre.
+struct FKey { double t; int ease; float v; };
+struct FTrack { std::string ch; std::vector<FKey> keys; };
+float TrackAt(const std::vector<FKey>& K, double rt) {
+  if (K.size() == 1 || rt <= K.front().t) return K.front().v;
+  if (rt >= K.back().t) return K.back().v;
+  size_t i = 1;
+  while (i < K.size() - 1 && K[i].t < rt) ++i;
+  const FKey& a = K[i - 1];
+  const FKey& b = K[i];
+  const double f0 = (rt - a.t) / std::max(1e-6, b.t - a.t);
+  const double f = a.ease == 2 ? (f0 >= 1 ? 1 : 0) : a.ease == 1 ? f0 : f0 * f0 * (3 - 2 * f0);
+  return static_cast<float>(a.v + (b.v - a.v) * f);
+}
 struct Fx {
   std::string type;
   double t, dur, amount;
   std::vector<std::pair<std::string, float>> params;
+  std::vector<FTrack> tracks;
   Shot strips[4];   // pantalla dividida: camara propia de cada franja (sin claves = camara del juego congelada)
 };
 struct Tri { float v[9]; uint32_t rgba; };
 struct Prop { double t, dur; std::vector<Tri> tris; };
 struct Text { double t, dur; float p[3]; float h; uint32_t rgba; std::string s; };
 // Objeto NATIVO: lo crea el propio motor (luz, particulas, modelo del juego). Ver native_fx.cpp.
-struct Native { std::string kind; double t, dur; float p[3], q[4], rgb[3], v[3]; std::string asset; };
+struct NKey { double t; float p[3], q[4]; };
+struct Native { std::string kind; double t, dur; float p[3], q[4], rgb[3], v[3]; std::string asset; std::vector<NKey> keys; };
 struct Song {
   std::string name;
   std::vector<Fx> fx;
@@ -120,6 +140,15 @@ bool Load(const std::filesystem::path& file, Song& out, std::vector<std::pair<ui
         }
         out.fx.push_back(f);
         shot = nullptr;
+      } else if (cmd == "fk" && !out.fx.empty()) {
+        // fk <canal> <ms desde el inicio del efecto> <curva> <valor>: clave del ultimo "fx"
+        FKey k; std::string ch; ss >> ch >> k.t >> k.ease >> k.v;
+        if (!ss.fail()) {
+          auto& tr = out.fx.back().tracks;
+          auto it = std::find_if(tr.begin(), tr.end(), [&](const FTrack& x) { return x.ch == ch; });
+          if (it == tr.end()) { tr.push_back({ch, {}}); it = tr.end() - 1; }
+          if (it->keys.empty() || k.t >= it->keys.back().t) it->keys.push_back(k);
+        }
       } else if (cmd == "scam" && !out.fx.empty()) {
         // scam <franja> <ms>: camara propia de una franja del ultimo "fx split"; siguen sus claves "k"
         int i = 0; double t0 = 0; ss >> i >> t0;
@@ -146,6 +175,15 @@ bool Load(const std::filesystem::path& file, Song& out, std::vector<std::pair<ui
         std::getline(ss, n.asset);
         while (!n.asset.empty() && n.asset.front() == ' ') n.asset.erase(0, 1);
         if (!ss.fail() || !n.asset.empty()) out.natives.push_back(std::move(n));
+      } else if (cmd == "nkey" && !out.natives.empty()) {
+        NKey k;
+        ss >> k.t;
+        for (float& v : k.p) ss >> v;
+        for (float& v : k.q) ss >> v;
+        if (!ss.fail()) {
+          auto& keys = out.natives.back().keys;
+          if (keys.empty() || k.t >= keys.back().t) keys.push_back(k);
+        }
       } else if (cmd == "text") {
         Text tx; std::string c;
         ss >> tx.t >> tx.dur >> tx.p[0] >> tx.p[1] >> tx.p[2] >> tx.h >> c;
@@ -586,17 +624,25 @@ void Rescan(const std::filesystem::path& mods_root) {
     std::error_code e2;
     idx->files.emplace_back(f, std::filesystem::last_write_time(f, e2));
     if (!Load(f, s, sync)) continue;
-    const int n = static_cast<int>(idx->songs.size());
-    for (const auto& [key, t] : sync) {
-      idx->sync[key] = {n, t};
-      idx->bloom[(key >> 6) & 1023] |= 1ull << (key & 63);
-    }
     std::string key = s.name.empty() ? f.stem().string() : s.name;
     for (auto& ch : key) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-    idx->by_name[key] = n;
+    // Varios .edfx de la misma cancion se juntan (el del editor y <cancion>.extras.edfx de song_extras.py)
+    const auto prev = idx->by_name.find(key);
+    const int n = prev != idx->by_name.end() ? prev->second : static_cast<int>(idx->songs.size());
+    for (const auto& [k, t] : sync) {
+      idx->sync[k] = {n, t};
+      idx->bloom[(k >> 6) & 1023] |= 1ull << (k & 63);
+    }
     TRACE("[EDFX] " << f.filename().string() << ": " << s.fx.size() << " efectos, " << s.shots.size()
                     << " tomas, " << s.props.size() << " objetos, " << s.texts.size() << " textos, "
-                    << sync.size() << " eventos de sincronia");
+                    << s.natives.size() << " nativos, " << sync.size() << " eventos de sincronia");
+    if (prev != idx->by_name.end()) {
+      Song& d = idx->songs[n];
+      auto add = [](auto& dst, auto& src) { for (auto& x : src) dst.push_back(std::move(x)); };
+      add(d.fx, s.fx); add(d.shots, s.shots); add(d.props, s.props); add(d.texts, s.texts); add(d.natives, s.natives);
+      continue;
+    }
+    idx->by_name[key] = n;
     idx->songs.push_back(std::move(s));
   }
   // el indice anterior se deja vivo a proposito: el hook de simbolos puede estar leyendolo en otro hilo
@@ -954,6 +1000,14 @@ std::vector<FxState> ActiveFxNow() {
   for (const auto& f : idx->songs[it->second].fx) {
     if (t < f.t || t >= f.t + f.dur) continue;
     FxState st{f.type, static_cast<float>(f.amount), static_cast<float>((t - f.t) / 1000), static_cast<float>((f.t + f.dur - t) / 1000), f.params};
+    for (const auto& tr : f.tracks) {   // claves: intensidad y ajustes de este instante
+      if (tr.keys.empty()) continue;
+      const float v = TrackAt(tr.keys, t - f.t);
+      if (tr.ch == "amount") { st.k = v; continue; }
+      bool set = false;
+      for (auto& [n, pv] : st.params) if (n == tr.ch) { pv = v; set = true; }
+      if (!set) st.params.emplace_back(tr.ch, v);
+    }
     {   // fundidos de entrada y salida del efecto (segundos, "fin" y "fout")
       const float fin = st.P("fin", 0), fout = st.P("fout", 0);
       if (fin > 0) st.k *= Smooth(st.el / fin);
@@ -1019,6 +1073,23 @@ bool NativeNow(std::string& song, double& ms, std::vector<NativeItem>& out) {
     o.id = i; o.kind = n.kind; o.asset = n.asset;
     std::memcpy(o.p, n.p, sizeof(o.p)); std::memcpy(o.q, n.q, sizeof(o.q));
     std::memcpy(o.rgb, n.rgb, sizeof(o.rgb)); std::memcpy(o.v, n.v, sizeof(o.v));
+    if (!n.keys.empty()) {   // pose animada en este ms: lineal en posicion, nlerp en el giro
+      const auto& k = n.keys;
+      size_t j = 1;
+      while (j < k.size() && k[j].t < ms) ++j;
+      const NKey& a = k[j - 1 < k.size() ? j - 1 : k.size() - 1];
+      const NKey& b = k[j < k.size() ? j : k.size() - 1];
+      const float f = (b.t > a.t) ? static_cast<float>(std::clamp((ms - a.t) / (b.t - a.t), 0.0, 1.0)) : 0.f;
+      float d = 0;
+      for (int c = 0; c < 4; ++c) d += a.q[c] * b.q[c];
+      const float sg = d < 0 ? -1.f : 1.f;
+      float len = 0;
+      for (int c = 0; c < 3; ++c) o.p[c] = a.p[c] + (b.p[c] - a.p[c]) * f;
+      for (int c = 0; c < 4; ++c) { o.q[c] = a.q[c] + (sg * b.q[c] - a.q[c]) * f; len += o.q[c] * o.q[c]; }
+      len = std::sqrt(len);
+      for (float& v : o.q) v = len > 0 ? v / len : v;
+      o.anim = true;
+    }
     out.push_back(std::move(o));
   }
   return true;

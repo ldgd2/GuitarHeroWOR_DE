@@ -8,10 +8,11 @@ import { editCam, editorOnly, onFrame, scene, view } from './scene.js';
 import { ownTrack, trackActive } from '../timeline/layout.js';
 import { orbit } from './controls.js';
 import { loader, stageCenter } from './venue.js';
+import { camPose, fitDur, isAnimated, propPose, propStart, setKey, syncRest } from './propanim.js';
 
 export const PROP_KINDS = {
   box: 'Caja', sphere: 'Esfera', cylinder: 'Cilindro', plane: 'Panel', screen: 'Pantalla luminosa', text: 'Texto 3D',
-  spot: 'Foco de luz', pyro: 'Columna de fuego', glb: 'Modelo .glb',
+  spot: 'Foco de luz', pyro: 'Columna de fuego', glb: 'Modelo 3D (archivo)', camera: 'Camara',
   particles: 'Particulas del juego', gamemodel: 'Modelo del juego',
 };
 // Objetos que el juego crea con su propio motor (re-wor/src/de/native_fx.cpp); el resto se dibuja encima
@@ -33,11 +34,19 @@ gizmo.addEventListener('dragging-changed', e => {
 gizmo.addEventListener('objectChange', () => syncFrom(gizmo.object));
 export const setGizmoMode = m => gizmo.setMode(m);
 
+// al mover con el gizmo: sin claves se cambia la pose del objeto; con claves (animado) se crea o se corrige la clave
+// del cursor (clave automatica), como en un programa de animacion
 function syncFrom(o) {
   const p = o && props().find(x => x.id === o.userData.propId); if (!p) return;
-  p.pos = o.position.toArray().map(v => +v.toFixed(3));
-  p.rot = [o.rotation.x, o.rotation.y, o.rotation.z].map(v => +THREE.MathUtils.radToDeg(v).toFixed(1));
-  p.scale = o.scale.toArray().map(v => +v.toFixed(3));
+  const pos = o.position.toArray(), rot = [o.rotation.x, o.rotation.y, o.rotation.z].map(v => THREE.MathUtils.radToDeg(v)), sc = o.scale.toArray();
+  if (p.keys?.length) {
+    setKey(p, S.t - propStart(p), pos, rot, sc);
+    fitDur(p); syncRest(p);
+  } else {
+    p.pos = pos.map(v => +v.toFixed(3));
+    p.rot = rot.map(v => +v.toFixed(1));
+    p.scale = sc.map(v => +v.toFixed(3));
+  }
   emit('inspector');
 }
 
@@ -91,6 +100,20 @@ function build(p) {
       const head = new THREE.Mesh(new THREE.SphereGeometry(0.16, 16, 12), m); head.position.y = 1.75; o.add(head);
       break;
     }
+    case 'camera': {   // camara colocada: cuerpo, objetivo y piramide de vision (mira a -Z, como las de three.js)
+      o = new THREE.Group();
+      const m = new THREE.MeshStandardMaterial({ color: 0x2a2f38, roughness: 0.5 });
+      const body = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.16, 0.3), m); o.add(body);
+      const lens = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.07, 0.1, 16), m); lens.rotation.x = Math.PI / 2; lens.position.z = -0.2; o.add(lens);
+      const h = Math.tan(THREE.MathUtils.degToRad((p.fov ?? 60) / 2)), L = 1.2, w = h * L, v = w * 9 / 16;
+      const pts = [[0, 0, 0], [-w, -v, -L], [0, 0, 0], [w, -v, -L], [0, 0, 0], [w, v, -L], [0, 0, 0], [-w, v, -L],
+        [-w, -v, -L], [w, -v, -L], [w, -v, -L], [w, v, -L], [w, v, -L], [-w, v, -L], [-w, v, -L], [-w, -v, -L]].flat();
+      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+      const fr = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color }));
+      fr.userData.frustum = true; o.add(fr);
+      o.userData.camera = true;
+      break;
+    }
     case 'glb': {
       o = new THREE.Group();
       if (p.url) loader.load(p.url, g => { o.add(g.scene); }, undefined, () => { o.add(new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.5, 0.5), new THREE.MeshBasicMaterial({ color: 0xff0000, wireframe: true }))); });
@@ -103,13 +126,13 @@ function build(p) {
   return o;
 }
 
-const sig = p => JSON.stringify([p.kind, p.color, p.text, p.url, p.pfx, p.model]);
+const sig = p => JSON.stringify([p.kind, p.color, p.text, p.url, p.pfx, p.model, p.kind === 'camera' ? p.fov : 0]);
 export function syncProps() {
   const list = S.proj ? props() : [];
   const ids = new Set(list.map(p => p.id));
   for (const [id, o] of objs) if (!ids.has(id) || o.userData.sig !== sig(list.find(p => p.id === id))) {
     if (gizmo.object === o) gizmo.detach();
-    group.remove(o); objs.delete(id);
+    group.remove(o); objs.delete(id); editorOnly.delete(o);
   }
   for (const p of list) {
     let o = objs.get(p.id);
@@ -134,12 +157,17 @@ export function addProp(kind, extra = {}) {
     ...(kind === 'spot' ? { housing: 0, range: 8, radius: 1.2 } : {}),
     ...(kind === 'particles' ? { pfx: 'gp_fx_sparkfountain_sparks_01' } : {}),
     ...(kind === 'gamemodel' ? { model: 'GH_Rockers/Silhouette_M.skin' } : {}),
+    ...(kind === 'camera' ? { fov: 60, pos: [+(c.x).toFixed(2), 1.6, +(c.z + 6).toFixed(2)], color: '#4fc3f7' } : {}),
     ...extra, id };
   props().push(p);
   S.sel = { type: 'prop', id }; S.tab = 'props';
   changed();
   return p;
 }
+
+// camaras colocadas que se ven ahora en el monitor (las pinta de rojo, como el piloto de "grabando")
+export const CAM_LIVE = new Set();
+export { camPose };
 
 // llamas animadas
 let tt = 0;
@@ -150,7 +178,13 @@ onFrame(dt => {
   for (const p of props()) {
     const o = objs.get(p.id); if (!o) continue;
     const t0 = p.t ?? 0, t1 = t0 + (p.dur ?? S.proj.length);
-    o.visible = p.visible !== false && trackActive(ownTrack(p, 'props')) && (S.sel?.type === 'prop' && S.sel.id === p.id || (S.t >= t0 && S.t < t1));
+    // las camaras colocadas no salen en la imagen (monitor ni camaras): solo en la vista del editor
+    o.visible = p.visible !== false && trackActive(ownTrack(p, 'props')) && (p.kind === 'camera' || S.sel?.type === 'prop' && S.sel.id === p.id || (S.t >= t0 && S.t < t1));
+    if (isAnimated(p) && !(gizmo.dragging && gizmo.object === o)) {
+      const P = propPose(p, S.t);
+      o.position.copy(P.pos); o.quaternion.copy(P.q); o.scale.copy(P.scale);
+    }
+    if (p.kind === 'camera') { editorOnly.add(o); o.traverse(m => { if (m.userData.frustum) m.material.color.set(CAM_LIVE.has(p.id) ? '#ff5252' : p.color || '#4fc3f7'); }); }
   }
   for (const o of objs.values()) o.traverse(m => { if (m.userData.flame) { m.scale.set(1 + Math.sin(tt * 20) * 0.08, 0.85 + Math.abs(Math.sin(tt * 13)) * 0.3, 1); } });
 });

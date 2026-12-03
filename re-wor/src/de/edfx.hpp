@@ -66,7 +66,8 @@ void ReapplyCamera(uint8_t* base, int point);
 void OnEngineCamWrite(uint8_t* base, uint32_t obj, int fn);
 
 // Objetos NATIVOS activos ahora (los crea el motor: luces, particulas, modelos del juego). false = sin reloj.
-struct NativeItem { int id; std::string kind; float p[3], q[4], rgb[3], v[3]; std::string asset; };
+// anim = tiene claves "nkey": p/q son la pose interpolada en el ms actual (native_fx la escribe en el objeto vivo)
+struct NativeItem { int id; std::string kind; float p[3], q[4], rgb[3], v[3]; std::string asset; bool anim = false; };
 bool NativeNow(std::string& song, double& ms, std::vector<NativeItem>& out);
 // true si ese escenario (zones/<z>.pak.xen) se abrio hace poco (sus modelos estan en memoria)
 bool ZoneLoaded(const std::string& zone);

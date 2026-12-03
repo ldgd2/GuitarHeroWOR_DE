@@ -16,10 +16,18 @@
 #include "de/gfx_options.hpp"
 #include "de/edfx.hpp"
 #include "de/ui3d.hpp"
+#include "de/battle_input.hpp"
 #include "de/render_sandbox.hpp"
+#include "de/d3d_tap.hpp"
+#include <rex/ui/presenter.h>
+#ifdef _WIN32
+#include <rex/ui/d3d12/d3d12_provider.h>
+#endif
 #include "nativegfx/hybrid/hybrid_pipeline.hpp"
 #include "nativegfx/full/full_pipeline.hpp"
 #include "nativegfx/backend/backend_factory.hpp"
+#include "nativegfx/backend/d3d12/d3d12_device.hpp"
+#include "plugins/ui_skin_replacer/ui_skin_replacer.hpp"
 #include "diagnostics/stubs.hpp"
 #include "generated/re_wor_init.h"
 #include "generated/re_wor_pch.h"
@@ -138,8 +146,7 @@ void ReWorApp::OnPreSetup(rex::RuntimeConfig& config) {
   } else {
     rex::cvar::SetFlagByName("render_target_path_d3d12", "rtv");
   }
-  // La escala del emulador se fija en 1x para resolucion nativa 1:1 directa (1080p nativo sin 2K supersampling innecesario)
-  int eff_scale = 1;
+  const int eff_scale = std::clamp(gfx.resolution_scale, 1, 3);
   rex::cvar::SetFlagByName("draw_resolution_scale_x", std::to_string(eff_scale));
   rex::cvar::SetFlagByName("draw_resolution_scale_y", std::to_string(eff_scale));
   int cache_mb = gfx.texture_cache_mb > 0 ? gfx.texture_cache_mb : 1024;
@@ -166,7 +173,8 @@ void ReWorApp::OnPreSetup(rex::RuntimeConfig& config) {
   // Opciones graficas del panel (pestana Graficos): todas son de arranque en el SDK
   re_wor::de::ApplyDisplayOptions(gfx);
   rex::cvar::SetFlagByName("d3d12_readback_resolve", "false");
-  rex::cvar::SetFlagByName("d3d12_submit_on_primary_buffer_end", "false");
+  rex::cvar::SetFlagByName("d3d12_submit_on_primary_buffer_end", "true");
+  rex::cvar::SetFlagByName("d3d12_bindless", "true");
   rex::cvar::SetFlagByName("d3d12_allow_variable_refresh_rate_and_tearing", "true");
   rex::cvar::SetFlagByName("d3d12_queue_priority", "1");
   rex::cvar::SetFlagByName("ignore_thread_priorities", "true");
@@ -255,8 +263,22 @@ void ReWorApp::OnPostSetup() {
   }
 
   uint8_t* base = runtime()->virtual_membase();
-  re_wor::nativegfx::HybridPipeline::Instance().SetGuestMemoryBase(base);
-  re_wor::nativegfx::FullPipeline::Instance().SetGuestMemoryBase(base);
+  // captura de frames: imagen que muestra el emulador, para comparar con el render propio (tools/xfcplay)
+  re_wor::de::framecap::SetGuestOutputCapture(
+      [](void* ctx, uint32_t& w, uint32_t& h, size_t& stride, std::vector<uint8_t>& px) {
+        auto* gs = static_cast<rex::Runtime*>(ctx)->graphics_system();
+        auto* pr = gs ? gs->presenter() : nullptr;
+        rex::ui::RawImage img;
+        if (!pr || !pr->CaptureGuestOutput(img)) return false;
+        w = img.width; h = img.height; stride = img.stride; px = std::move(img.data);
+        return true;
+      },
+      runtime());
+  // En el espacio de memoria del runtime, la memoria física de 512 MB de la GPU Xenos (0x00000000..0x1FFFFFFF)
+  // reside en base + 0x100000000ull (ver rex/system/xmemory.h, TranslatePhysical / d3dtap::Phys).
+  const uint8_t* phys_mem_base = base ? (base + 0x100000000ull) : nullptr;
+  re_wor::nativegfx::HybridPipeline::Instance().SetGuestMemoryBase(phys_mem_base);
+  re_wor::nativegfx::FullPipeline::Instance().SetGuestMemoryBase(phys_mem_base);
 
 #ifdef _WIN32
   if (base) {
@@ -326,6 +348,17 @@ void ReWorApp::OnPostSetup() {
 
   re_wor::de::sandbox::Install();
 
+  // Inicializar plugin de sustitucion de skins / texturas en tiempo real
+  std::string active_theme;
+  {
+    std::lock_guard cfg_lock(re_wor::de::Mutex());
+    active_theme = re_wor::de::Get().game.ui_theme;
+  }
+  if (!active_theme.empty()) {
+    auto theme_dir = re_wor::core::get_base_directory() / "mods" / "ui" / active_theme;
+    re_wor::plugins::UiSkinReplacer::Instance().Initialize(theme_dir);
+  }
+
   TRACE("[ReWorApp::OnPostSetup] Setup completed successfully");
 }
 
@@ -347,6 +380,7 @@ void ReWorApp::OnCreateDialogs(rex::ui::ImGuiDrawer* imgui) {
   new re_wor::de::edfx::EdfxOverlay(imgui);
   // Interfaces 3D de DE Studio (ui3d/<nombre>/scene.ui3d): solo dibuja las que un script ha abierto.
   re_wor::de::ui3d::SetRuntime(runtime());
+  re_wor::de::battle_input::SetRuntime(runtime());
   new re_wor::de::ui3d::Ui3dOverlay(imgui);
   // Atajos del SDK (ya registrados con sus teclas de fabrica): se aplican las del toml.
   const std::pair<const char*, std::string> sdk_binds[] = {
@@ -374,6 +408,13 @@ void ReWorApp::OnCreateDialogs(rex::ui::ImGuiDrawer* imgui) {
     bool native_active = (gfx.pipeline_mode == "full" || gfx.pipeline_mode == "hybrid") ||
                          (native_env && (std::strcmp(native_env, "1") == 0 || std::strcmp(native_env, "true") == 0));
     if (native_active) {
+      if (runtime() && runtime()->graphics_system() && runtime()->graphics_system()->provider()) {
+        auto* d3d12_prov = static_cast<rex::ui::d3d12::D3D12Provider*>(runtime()->graphics_system()->provider());
+        if (d3d12_prov && d3d12_prov->GetDevice()) {
+          re_wor::nativegfx::D3D12DeviceContext::SetExternalDeviceAndQueue(
+              d3d12_prov->GetDevice(), d3d12_prov->GetDirectQueue());
+        }
+      }
       auto backend = re_wor::nativegfx::BackendFactory::ParseBackendType(gfx.backend);
       uint32_t width = 1920, height = 1080;
       const std::string& res = gfx.resolution;

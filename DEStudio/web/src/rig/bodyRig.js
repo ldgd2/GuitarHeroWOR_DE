@@ -11,7 +11,7 @@
 // Los clips de WoR no animan rodillas ni tobillos: llevan huesos objetivo (93/94 pies, 126/127 manos) y el motor
 // cierra brazos y piernas con IK. Al exportar se colocan esos objetivos donde quedan las manos y los pies.
 import * as THREE from 'three';
-import { LM, LM_SWAP } from '../capture/channels.js';
+import { LM, LM_SWAP, ROOT_OFF } from '../capture/channels.js';
 import { CHAINS, rotateTo } from '../viewport/ik.js';
 import { applyHands } from './handRig.js';
 import { applyMic, prepareMic } from './micRig.js';
@@ -114,9 +114,24 @@ export function applyBodyRig(c, lm, cfg, neutral) {
     ['L', 8, 9, 10, 39, 15, 16, 17, 25, { sh: LM.shL, el: LM.elL, wr: LM.wrL, pi: LM.piL, ix: LM.inL, hip: LM.hipL, kn: LM.knL, an: LM.anL, ft: LM.ftL }],
     ['R', 12, 13, 14, 42, 18, 19, 20, 26, { sh: LM.shR, el: LM.elR, wr: LM.wrR, pi: LM.piR, ix: LM.inR, hip: LM.hipR, kn: LM.knR, an: LM.anR, ft: LM.ftR }],
   ]) {
-    void s;
     const sh = P(L.sh), el = P(L.el), wr = P(L.wr), hand = P(L.pi).add(P(L.ix)).multiplyScalar(0.5);
     const wArm = vis(L.el), wFore = vis(L.el, L.wr), wHand = vis(L.wr, L.pi, L.ix) * 0.8;   // la mano tiembla mas: menos peso
+    // clavicula: con el brazo por encima del hombro, el hombro sube (ritmo escapulo-humeral: ~1/3 del giro lo hace
+    // la clavicula); con los hombros encogidos o caidos respecto a la calibracion, tambien
+    const cl = s === 'L' ? 7 : 11, C = c.bones[cl];
+    if (C && (cfg.clav ?? 1) > 0 && wArm > 0.01) {
+      const upC = new THREE.Vector3(0, 1, 0).applyQuaternion(Rc);
+      const armDir = el.clone().sub(sh).normalize(), lift = Math.max(0, armDir.dot(upC) + 0.2) / 1.2;
+      const earMid = P(LM.earL).add(P(LM.earR)).multiplyScalar(0.5);
+      const shrug = neutral?.shrug ? (sh.clone().sub(earMid).dot(upC) - neutral.shrug[s === 'L' ? 0 : 1]) : 0;
+      wpos(c, cl, d); wpos(c, bi, e);
+      const cur = from.subVectors(e, d), lenC = cur.length();
+      if (lenC > 1e-4) {
+        const dir = cur.clone().normalize();
+        const tgt = dir.clone().addScaledVector(toWorld(upC.clone()), (lift * 0.35 + THREE.MathUtils.clamp(shrug / lenC, -0.4, 0.6)) * (cfg.clav ?? 1) * wArm);
+        rotateTo(C, cur, tgt);
+      }
+    }
     aim(bi, fo, sh, el, wArm); aim(fo, pa, el, wr, wFore); aim(pa, mid, wr, hand, wHand);
     const hp = P(L.hip), ank = P(L.an), ft = P(L.ft), knee = kneeFix(hp, P(L.kn), ank);
     const wThigh = vis(L.hip, L.kn), wShin = vis(L.kn, L.an), wFoot = vis(L.an, L.ft);
@@ -130,6 +145,19 @@ export function applyBodyRig(c, lm, cfg, neutral) {
     const pel = c.bones[1];
     pel.getWorldPosition(f); const top = c.root.localToWorld(c.root.worldToLocal(f.clone()).add(new THREE.Vector3(0, dy, 0)));
     pel.position.copy(pel.parent.worldToLocal(top));
+    pel.updateMatrixWorld(true);
+  }
+  // desplazamiento por el escenario (camara del PC, calibrado): de lado por el centro de las caderas en la imagen,
+  // adelante / atras por el tamano (mas cerca = hombros mas anchos en la imagen; camara a ~2.5 m)
+  const tr = cfg.travel ?? 1, R0 = neutral?.root;
+  if (tr > 0 && R0 && lm.length >= ROOT_OFF + 3 && lm[ROOT_OFF + 2] > 0 && c.bones[1]) {
+    const swM = shL.distanceTo(shR) || 0.35, x = lm[ROOT_OFF], w = lm[ROOT_OFF + 2];
+    const dx = THREE.MathUtils.clamp(((x - R0[0]) / R0[1]) * swM * (cfg.swapLR ? -1 : 1), -2, 2);
+    const dz = THREE.MathUtils.clamp(2.5 * (1 - R0[1] / w), -1.5, 1.5);
+    const pel = c.bones[1];
+    pel.getWorldPosition(f);
+    const loc = c.root.worldToLocal(f.clone()).add(new THREE.Vector3(dx * tr, 0, dz * tr * (cfg.depth ?? 0.5)));
+    pel.position.copy(pel.parent.worldToLocal(c.root.localToWorld(loc)));
     pel.updateMatrixWorld(true);
   }
   // dedos (si llegan las manos) y, en el cantante, pie y micro
@@ -159,5 +187,9 @@ export function bodyNeutral(lm) {
   const Rc = basisXY(P(LM.shL).sub(P(LM.shR)), up, new THREE.Quaternion());
   const earM = P(LM.earL).add(P(LM.earR)).multiplyScalar(0.5);
   const Rh = basisXZ(P(LM.earL).sub(P(LM.earR)), P(LM.nose).sub(earM), new THREE.Quaternion());
-  return { headOff: Rh.invert().multiply(Rc).toArray() };
+  // altura de cada hombro respecto a las orejas, a lo largo del eje del tronco (para encoger / caer)
+  const upN = new THREE.Vector3(0, 1, 0).applyQuaternion(Rc);
+  const shrug = [P(LM.shL).sub(earM).dot(upN), P(LM.shR).sub(earM).dot(upN)];
+  const root = lm.length >= ROOT_OFF + 3 && lm[ROOT_OFF + 2] > 0 ? [lm[ROOT_OFF], lm[ROOT_OFF + 2]] : null;
+  return { headOff: Rh.invert().multiply(Rc).toArray(), shrug, root };
 }

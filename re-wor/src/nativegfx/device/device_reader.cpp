@@ -19,18 +19,76 @@ inline uint32_t ReadBe32(const uint8_t* p) {
 
 DeviceReader::DeviceReader() {
   std::memset(shadow_regs_, 0, sizeof(shadow_regs_));
+  std::memset(raw_shadow_, 0, sizeof(raw_shadow_));
 }
 
 void DeviceReader::UpdateFromDevice(const uint8_t* memory_base, uint32_t device_guest_addr, bool force_all) {
-  if (!memory_base || device_guest_addr < 0x00010000) return;
-  current_device_addr_ = device_guest_addr;
+  if (!memory_base) return;
+  if (device_guest_addr != current_device_addr_) {
+    force_all = true;
+    current_device_addr_ = device_guest_addr;
+  }
+  if (!shadow_initialized_) {
+    force_all = true;
+    shadow_initialized_ = true;
+  }
 
   const uint8_t* dev_ptr = memory_base + device_guest_addr;
 
   for (const auto& block : kDeviceRegBlocks) {
     const uint8_t* src = dev_ptr + block.offset;
-    for (uint32_t i = 0; i < block.count; ++i) {
-      shadow_regs_[block.reg + i] = ReadBe32(src + 4 * i);
+    uint8_t* raw_dst = raw_shadow_ + block.offset;
+    const size_t byte_len = static_cast<size_t>(block.count) * 4;
+
+    if (!force_all) {
+      if (byte_len >= 16) {
+        const uint64_t* s64 = reinterpret_cast<const uint64_t*>(src);
+        const uint64_t* d64 = reinterpret_cast<const uint64_t*>(raw_dst);
+        if (s64[0] == d64[0] && s64[1] == d64[1] && s64[(byte_len >> 3) - 1] == d64[(byte_len >> 3) - 1]) {
+          if (std::memcmp(src + 16, raw_dst + 16, byte_len - 16) == 0) {
+            continue;
+          }
+        }
+      } else {
+        if (std::memcmp(src, raw_dst, byte_len) == 0) {
+          continue;
+        }
+      }
+    }
+
+    std::memcpy(raw_dst, src, byte_len);
+    const uint32_t* src32 = reinterpret_cast<const uint32_t*>(src);
+    uint32_t* dst32 = &shadow_regs_[block.reg];
+    uint32_t i = 0;
+    for (; i + 4 <= block.count; i += 4) {
+#if defined(_MSC_VER) || defined(__clang__)
+      dst32[i + 0] = _byteswap_ulong(src32[i + 0]);
+      dst32[i + 1] = _byteswap_ulong(src32[i + 1]);
+      dst32[i + 2] = _byteswap_ulong(src32[i + 2]);
+      dst32[i + 3] = _byteswap_ulong(src32[i + 3]);
+#else
+      dst32[i + 0] = __builtin_bswap32(src32[i + 0]);
+      dst32[i + 1] = __builtin_bswap32(src32[i + 1]);
+      dst32[i + 2] = __builtin_bswap32(src32[i + 2]);
+      dst32[i + 3] = __builtin_bswap32(src32[i + 3]);
+#endif
+    }
+    for (; i < block.count; ++i) {
+#if defined(_MSC_VER) || defined(__clang__)
+      dst32[i] = _byteswap_ulong(src32[i]);
+#else
+      dst32[i] = __builtin_bswap32(src32[i]);
+#endif
+    }
+
+    if (block.reg == RegIndex::SHADER_CONSTANT_000) {
+      vs_consts_dirty_ = true;
+    } else if (block.reg == RegIndex::SHADER_CONSTANT_256) {
+      ps_consts_dirty_ = true;
+    } else if (block.reg == RegIndex::SHADER_FETCH_CONSTANT_00) {
+      fetch_consts_dirty_ = true;
+    } else if (block.reg == RegIndex::SHADER_BOOL_CONSTANT_00 || block.reg == RegIndex::SHADER_LOOP_CONSTANT_00) {
+      bool_loop_dirty_ = true;
     }
   }
 }
@@ -257,24 +315,27 @@ bool DeviceReader::ExtractPipelineState(PipelineState& out_state, float resoluti
   out_state.constants.system = cached_system_;
   out_state.constants.system_version = system_version_;
 
-  // 6. Constantes de Shaders con versionado monótono (omite 9KB de memcpy redundante por draw call)
-  if (std::memcmp(out_state.constants.vs_float, &shadow_regs_[RegIndex::SHADER_CONSTANT_000], sizeof(out_state.constants.vs_float)) != 0) {
+  // 6. Constantes de Shaders con versionado monótono y banderas dirty (omite 9KB de memcmp/memcpy por draw call)
+  if (vs_consts_dirty_ || out_state.constants.vs_version == 0) {
     std::memcpy(out_state.constants.vs_float, &shadow_regs_[RegIndex::SHADER_CONSTANT_000], sizeof(out_state.constants.vs_float));
     ++out_state.constants.vs_version;
+    vs_consts_dirty_ = false;
   }
-  if (std::memcmp(out_state.constants.ps_float, &shadow_regs_[RegIndex::SHADER_CONSTANT_256], sizeof(out_state.constants.ps_float)) != 0) {
+  if (ps_consts_dirty_ || out_state.constants.ps_version == 0) {
     std::memcpy(out_state.constants.ps_float, &shadow_regs_[RegIndex::SHADER_CONSTANT_256], sizeof(out_state.constants.ps_float));
     ++out_state.constants.ps_version;
+    ps_consts_dirty_ = false;
   }
-  if (std::memcmp(out_state.constants.bool_bits, &shadow_regs_[RegIndex::SHADER_BOOL_CONSTANT_00], sizeof(out_state.constants.bool_bits)) != 0 ||
-      std::memcmp(out_state.constants.loop_consts, &shadow_regs_[RegIndex::SHADER_LOOP_CONSTANT_00], sizeof(out_state.constants.loop_consts)) != 0) {
+  if (bool_loop_dirty_ || out_state.constants.bool_version == 0) {
     std::memcpy(out_state.constants.bool_bits, &shadow_regs_[RegIndex::SHADER_BOOL_CONSTANT_00], sizeof(out_state.constants.bool_bits));
     std::memcpy(out_state.constants.loop_consts, &shadow_regs_[RegIndex::SHADER_LOOP_CONSTANT_00], sizeof(out_state.constants.loop_consts));
     ++out_state.constants.bool_version;
+    bool_loop_dirty_ = false;
   }
-  if (std::memcmp(out_state.constants.fetch_consts, &shadow_regs_[RegIndex::SHADER_FETCH_CONSTANT_00], sizeof(out_state.constants.fetch_consts)) != 0) {
+  if (fetch_consts_dirty_ || out_state.constants.fetch_version == 0) {
     std::memcpy(out_state.constants.fetch_consts, &shadow_regs_[RegIndex::SHADER_FETCH_CONSTANT_00], sizeof(out_state.constants.fetch_consts));
     ++out_state.constants.fetch_version;
+    fetch_consts_dirty_ = false;
 
     // 7. Decodificación en cache de las 32 texturas solo al cambiar fetch constants
     for (uint32_t i = 0; i < 32; ++i) {

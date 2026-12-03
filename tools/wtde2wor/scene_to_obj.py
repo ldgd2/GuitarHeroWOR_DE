@@ -1,6 +1,6 @@
 """Exporta las escenas (.scn/.mdl/.skin) de un pak de zona a OBJ + MTL para inspeccionarlas en Blender.
 
-    python tools/wtde2wor/scene_to_obj.py <zona.pak.xen> [carpeta_salida]
+    python tools/wtde2wor/scene_to_obj.py <zona.pak.xen> [carpeta_salida] [--sin-blend]
 
 Acepta paks ya convertidos (formato WoR) y paks originales de GHWT (convierte cada escena al vuelo).
 Cada malla es un objeto llamado <sector>__m<indice>__<plantilla>_b<blend>[_bb]:
@@ -212,7 +212,9 @@ if __name__ == "__main__":
     if len(sys.argv) < 2:
         print(__doc__)
         sys.exit(1)
-    src = Path(sys.argv[1])
-    out = Path(sys.argv[2]) if len(sys.argv) > 2 else src.parent / "obj_export"
+    args = [a for a in sys.argv[1:] if a != "--sin-blend"]   # --sin-blend: solo el OBJ (el addon WoR Bridge)
+    src = Path(args[0])
+    out = Path(args[1]) if len(args) > 1 else src.parent / "obj_export"
     export(src, out)
-    to_blend(out / (src.name.split(".")[0] + ".obj"))
+    if "--sin-blend" not in sys.argv:
+        to_blend(out / (src.name.split(".")[0] + ".obj"))

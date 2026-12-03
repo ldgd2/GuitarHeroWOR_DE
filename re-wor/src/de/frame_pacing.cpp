@@ -84,6 +84,36 @@ std::atomic<double> g_sleep_ms{0.0}, g_wait_ms{0.0};   // acumulados de la venta
 }
 void NoteEngineWait(double ms) { g_wait_ms = g_wait_ms.load(std::memory_order_relaxed) + ms; }
 
+#ifdef _WIN32
+static HANDLE GetWaitableTimer() {
+  static HANDLE s_timer = []() {
+    #ifndef CREATE_WAITABLE_TIMER_HIGH_RESOLUTION
+    #define CREATE_WAITABLE_TIMER_HIGH_RESOLUTION 0x00000002
+    #endif
+    HANDLE h = CreateWaitableTimerExW(NULL, NULL, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+    if (!h) {
+      h = CreateWaitableTimerW(NULL, FALSE, NULL);
+    }
+    return h;
+  }();
+  return s_timer;
+}
+
+static void PreciseSleepMicroseconds(int64_t us) {
+  if (us <= 0) return;
+  HANDLE timer = GetWaitableTimer();
+  if (timer) {
+    LARGE_INTEGER due;
+    due.QuadPart = -us * 10; // unidades de 100 ns en negativo (tiempo relativo)
+    if (SetWaitableTimer(timer, &due, 0, NULL, NULL, FALSE)) {
+      WaitForSingleObject(timer, INFINITE);
+      return;
+    }
+  }
+  std::this_thread::sleep_for(std::chrono::microseconds(us));
+}
+#endif
+
 void BeforeEngineFrame() {
   static Clock::time_point s_next{};
   const auto t_in = Clock::now();
@@ -103,11 +133,17 @@ void BeforeEngineFrame() {
 
   if (s_next > now) {
     auto left = s_next - now;
-    while (left > std::chrono::microseconds(1200)) {
-      std::this_thread::sleep_for(std::chrono::microseconds(1000));
+    auto left_us = std::chrono::duration_cast<std::chrono::microseconds>(left).count();
+    // Poner el hilo en suspension real del kernel (0% consumo de CPU) si queda mas de 250 microsegundos
+    if (left_us > 250) {
+#ifdef _WIN32
+      PreciseSleepMicroseconds(left_us - 120);
+#else
+      std::this_thread::sleep_for(std::chrono::microseconds(left_us - 120));
+#endif
       now = Clock::now();
-      left = (s_next > now) ? (s_next - now) : Clock::duration::zero();
     }
+    // Brevisimo spinlock solo para los ultimos microsegundos exactos
     while (Clock::now() < s_next) {
 #ifdef _WIN32
       YieldProcessor();

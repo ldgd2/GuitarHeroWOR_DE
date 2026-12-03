@@ -2,6 +2,7 @@
 // Implementacion completa del renderizador nativo Direct3D 12.
 #ifdef _WIN32
 #include "nativegfx/backend/d3d12/d3d12_renderer.hpp"
+#include "nativegfx/full/surface_manager.hpp"
 
 #include <d3dcompiler.h>
 #include <windows.h>
@@ -32,6 +33,20 @@ static bool SafeMemoryCopy(void* dst, const void* src, size_t size) {
 #endif
 }
 
+static uint64_t SafeReadSignature(const uint8_t* src) {
+#ifdef _WIN32
+  __try {
+    const uint64_t* q = reinterpret_cast<const uint64_t*>(src);
+    return (q[0] ^ (q[1] * 0x9E3779B97F4A7C15ull) ^ (q[2] << 13) ^ q[3]) | 1ull;
+  } __except (EXCEPTION_EXECUTE_HANDLER) {
+    return 0;
+  }
+#else
+  const uint64_t* q = reinterpret_cast<const uint64_t*>(src);
+  return (q[0] ^ (q[1] * 0x9E3779B97F4A7C15ull) ^ (q[2] << 13) ^ q[3]) | 1ull;
+#endif
+}
+
 static inline size_t GetReadableBytes(const void* ptr, size_t max_size) {
   if (!ptr || max_size == 0) return 0;
   return max_size;
@@ -39,14 +54,32 @@ static inline size_t GetReadableBytes(const void* ptr, size_t max_size) {
 
 static const std::filesystem::path& GetNativeShadersDir() {
   static std::filesystem::path s_dir = []() {
-    const std::filesystem::path candidates[] = {
+    std::vector<std::filesystem::path> candidates = {
         std::filesystem::current_path() / "cache" / "native_shaders",
         std::filesystem::current_path() / "re-wor" / "cache" / "native_shaders",
         std::filesystem::path("cache/native_shaders"),
         std::filesystem::path("re-wor/cache/native_shaders")
     };
+#ifdef _WIN32
+    char exe_buf[MAX_PATH] = {};
+    if (GetModuleFileNameA(NULL, exe_buf, MAX_PATH) > 0) {
+      std::filesystem::path exe_dir = std::filesystem::path(exe_buf).parent_path();
+      candidates.push_back(exe_dir / "cache" / "native_shaders");
+      candidates.push_back(exe_dir.parent_path() / "cache" / "native_shaders");
+      candidates.push_back(exe_dir.parent_path().parent_path() / "cache" / "native_shaders");
+      candidates.push_back(exe_dir.parent_path().parent_path().parent_path() / "cache" / "native_shaders");
+    }
+#endif
     for (const auto& c : candidates) {
-      if (std::filesystem::is_directory(c)) {
+      std::error_code ec;
+      if (std::filesystem::is_directory(c, ec) &&
+          std::filesystem::exists(c / "xe_common.hlsli", ec)) {
+        return c;
+      }
+    }
+    for (const auto& c : candidates) {
+      std::error_code ec;
+      if (std::filesystem::is_directory(c, ec)) {
         return c;
       }
     }
@@ -305,8 +338,39 @@ bool D3D12Renderer::Initialize(void* native_window_handle, uint32_t width, uint3
   }
 
   CompileRectangleGeometryShader();
+  PrewarmShaders();
 
   return true;
+}
+
+void D3D12Renderer::PrewarmShaders() {
+  std::error_code ec;
+  const auto& dir = GetNativeShadersDir();
+  if (!std::filesystem::is_directory(dir, ec)) return;
+  for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
+    if (!entry.is_regular_file(ec)) continue;
+    std::string fname = entry.path().filename().string();
+    if (fname.size() == 23 && fname.substr(19) == ".cso") {
+      uint64_t hash = 0;
+      try {
+        hash = std::stoull(fname.substr(0, 16), nullptr, 16);
+      } catch (...) {
+        continue;
+      }
+      if (hash == 0) continue;
+      bool is_vs = (fname.substr(16, 3) == ".vs");
+      bool is_ps = (fname.substr(16, 3) == ".ps");
+      if (!is_vs && !is_ps) continue;
+      std::ifstream f(entry.path(), std::ios::binary);
+      if (f.is_open()) {
+        std::vector<uint8_t> data((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+        if (!data.empty()) {
+          if (is_vs) vs_bytecodes_[hash] = std::move(data);
+          else ps_bytecodes_[hash] = std::move(data);
+        }
+      }
+    }
+  }
 }
 
 bool D3D12Renderer::CompileRectangleGeometryShader() {
@@ -336,24 +400,70 @@ bool D3D12Renderer::CreateSrvDescriptorHeap() {
 
   srv_descriptor_size_ = dev->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
 
-  // Inicializar descriptores 0..127 con descriptores nulos validos de D3D12
+  // Crear recursos dummy 1x1 reales en GPU para evitar TDR en llamadas HLSL GetDimensions() sobre SRVs nulos
+  D3D12_HEAP_PROPERTIES hp = {};
+  hp.Type = D3D12_HEAP_TYPE_DEFAULT;
+
+  D3D12_RESOURCE_DESC td2 = {};
+  td2.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+  td2.Width = 1;
+  td2.Height = 1;
+  td2.DepthOrArraySize = 1;
+  td2.MipLevels = 1;
+  td2.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+  td2.SampleDesc.Count = 1;
+  td2.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
+  dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &td2, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, nullptr,
+                               IID_PPV_ARGS(&dummy_texture_2d_));
+
+  D3D12_RESOURCE_DESC td3 = td2;
+  td3.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE3D;
+  dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &td3, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, nullptr,
+                               IID_PPV_ARGS(&dummy_texture_3d_));
+
+  D3D12_RESOURCE_DESC tdc = td2;
+  tdc.DepthOrArraySize = 6;
+  dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &tdc, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, nullptr,
+                               IID_PPV_ARGS(&dummy_texture_cube_));
+
+  // Inicializar descriptores 0..127 apuntando a las texturas dummy 1x1 reales
   D3D12_CPU_DESCRIPTOR_HANDLE handle = srv_heap_->GetCPUDescriptorHandleForHeapStart();
   for (uint32_t i = 0; i < 128; ++i) {
     D3D12_SHADER_RESOURCE_VIEW_DESC sd = {};
     sd.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
     sd.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+    ID3D12Resource* res = nullptr;
     if (i >= 32 && i < 64) {
       sd.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE3D;
       sd.Texture3D.MipLevels = 1;
+      res = dummy_texture_3d_.Get();
     } else if (i >= 64 && i < 96) {
       sd.ViewDimension = D3D12_SRV_DIMENSION_TEXTURECUBE;
       sd.TextureCube.MipLevels = 1;
+      res = dummy_texture_cube_.Get();
     } else {
       sd.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
       sd.Texture2D.MipLevels = 1;
+      res = dummy_texture_2d_.Get();
     }
-    dev->CreateShaderResourceView(nullptr, &sd, handle);
+    dev->CreateShaderResourceView(res, &sd, handle);
     handle.ptr += srv_descriptor_size_;
+  }
+
+  // Descriptor 128: SRV con formato R32_TYPELESS + D3D12_BUFFER_SRV_FLAG_RAW para t0 (ByteAddressBuffer xe_mem)
+  // En Direct3D 12, un Root SRV (SetGraphicsRootShaderResourceView) NO verifica límites y causa un GPU Page Fault
+  // (DXGI_ERROR_DEVICE_REMOVED) ante cualquier dirección de vértice fuera de rango. Un descriptor en tabla SRV
+  // activa hardware bounds-checking (lecturas fuera de rango devuelven 0 de forma segura).
+  if (guest_memory_buffer_ && guest_memory_capacity_ > 0) {
+    D3D12_SHADER_RESOURCE_VIEW_DESC raw_sd = {};
+    raw_sd.Format = DXGI_FORMAT_R32_TYPELESS;
+    raw_sd.ViewDimension = D3D12_SRV_DIMENSION_BUFFER;
+    raw_sd.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+    raw_sd.Buffer.FirstElement = 0;
+    raw_sd.Buffer.NumElements = guest_memory_capacity_ / 4;
+    raw_sd.Buffer.StructureByteStride = 0;
+    raw_sd.Buffer.Flags = D3D12_BUFFER_SRV_FLAG_RAW;
+    dev->CreateShaderResourceView(guest_memory_buffer_.Get(), &raw_sd, handle);
   }
 
   return true;
@@ -369,7 +479,7 @@ bool D3D12Renderer::CreateRootSignature() {
   // 2: CBV b1 (bool/loop)
   // 3: CBV b2 (fetch)
   // 4: CBV b3 (sys)
-  // 5: SRV t0 (xe_mem raw buffer)
+  // 5: SRV Table t0 (xe_mem raw ByteAddressBuffer con hardware bounds-checking)
   // 6: SRV Table t1..t128 (texturas)
   D3D12_ROOT_PARAMETER root_params[7] = {};
 
@@ -403,10 +513,17 @@ bool D3D12Renderer::CreateRootSignature() {
   root_params[4].Descriptor.RegisterSpace = 0;
   root_params[4].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
 
-  // Param 5: t0 raw ByteAddressBuffer (xe_mem)
-  root_params[5].ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV;
-  root_params[5].Descriptor.ShaderRegister = 0;
-  root_params[5].Descriptor.RegisterSpace = 0;
+  // Param 5: Table for t0 raw ByteAddressBuffer (xe_mem)
+  D3D12_DESCRIPTOR_RANGE raw_mem_range = {};
+  raw_mem_range.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
+  raw_mem_range.NumDescriptors = 1;
+  raw_mem_range.BaseShaderRegister = 0;
+  raw_mem_range.RegisterSpace = 0;
+  raw_mem_range.OffsetInDescriptorsFromTableStart = 0;
+
+  root_params[5].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+  root_params[5].DescriptorTable.NumDescriptorRanges = 1;
+  root_params[5].DescriptorTable.pDescriptorRanges = &raw_mem_range;
   root_params[5].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
 
   // Param 6: Table for textures t1..t128
@@ -462,7 +579,7 @@ bool D3D12Renderer::CreateUploadBuffers() {
   ID3D12Device* dev = device_ctx_.GetDevice();
   if (!dev) return false;
 
-  constexpr uint32_t kConstantBufferSize = 4u << 20; // 4 MB ring buffer de constantes
+  constexpr uint32_t kConstantBufferSize = 16u << 20; // 16 MB ring buffer de constantes
 
   D3D12_HEAP_PROPERTIES hp = {};
   hp.Type = D3D12_HEAP_TYPE_UPLOAD;
@@ -485,8 +602,10 @@ bool D3D12Renderer::CreateUploadBuffers() {
   hr = constant_upload_buffer_->Map(0, &read_range, reinterpret_cast<void**>(&constant_upload_ptr_));
   if (FAILED(hr)) return false;
 
-  // Buffer raw para t0 (xe_mem) - 512 MB de memoria fisica de Xbox 360
-  constexpr uint32_t kRawMemBytes = 512u << 20;
+  // Buffer raw para t0 (xe_mem): reservamos 64 MB en UPLOAD heap en vez de 512 MB
+  // (512 MB de memoria write-combined agota el límite de WDDM / BAR cuando el proceso ya tiene buffers grandes,
+  // provocando DXGI_ERROR_DEVICE_REMOVED en el driver). Las direcciones se enmascaran de forma segura a 64 MB.
+  constexpr uint32_t kRawMemBytes = 64u << 20;
   D3D12_RESOURCE_DESC mem_rd = {};
   mem_rd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
   mem_rd.Width = kRawMemBytes;
@@ -502,12 +621,31 @@ bool D3D12Renderer::CreateUploadBuffers() {
   if (FAILED(hr)) return false;
 
   hr = guest_memory_buffer_->Map(0, &read_range, reinterpret_cast<void**>(&guest_memory_ptr_));
-  return SUCCEEDED(hr);
+  if (FAILED(hr)) return false;
+  guest_memory_capacity_ = kRawMemBytes;
+
+  // Ring buffer de 4 MB para índices por frame (evita sobrescribir offset 0 y realocaciones en mitad del frame)
+  constexpr uint32_t kIndexRingBufferSize = 4u << 20;
+  D3D12_RESOURCE_DESC ib_rd = rd;
+  ib_rd.Width = kIndexRingBufferSize;
+  hr = dev->CreateCommittedResource(
+      &hp, D3D12_HEAP_FLAG_NONE, &ib_rd, D3D12_RESOURCE_STATE_GENERIC_READ, nullptr,
+      IID_PPV_ARGS(&ib_upload_buffer_));
+  if (FAILED(hr)) return false;
+
+  hr = ib_upload_buffer_->Map(0, &read_range, reinterpret_cast<void**>(&ib_upload_ptr_));
+  if (FAILED(hr)) return false;
+  ib_upload_size_ = kIndexRingBufferSize;
+  ib_offset_ = 0;
+
+  return true;
 }
 
 void D3D12Renderer::BeginFrame() {
   is_frame_active_ = true;
+  ++frame_counter_;
   constant_offset_ = 0;
+  ib_offset_ = 0;
   last_pso_ = nullptr;
   last_bound_pso_ = nullptr;
   std::memset(last_cb_gpu_, 0, sizeof(last_cb_gpu_));
@@ -516,7 +654,6 @@ void D3D12Renderer::BeginFrame() {
   last_ib_addr_ = 0;
   last_ib_count_ = 0;
   last_ib_format_ = IndexFormat::Index16;
-  std::memset(uploaded_pages_mask_, 0, sizeof(uploaded_pages_mask_));
   std::memset(&last_vp_, 0, sizeof(last_vp_));
   std::memset(&last_scissor_, 0, sizeof(last_scissor_));
   last_topo_ = D3D_PRIMITIVE_TOPOLOGY_UNDEFINED;
@@ -560,11 +697,14 @@ void D3D12Renderer::BeginFrame() {
   if (srv_heap_) {
     ID3D12DescriptorHeap* heaps[] = {srv_heap_.Get()};
     list->SetDescriptorHeaps(1, heaps);
-    list->SetGraphicsRootDescriptorTable(6, srv_heap_->GetGPUDescriptorHandleForHeapStart());
-  }
-
-  if (guest_memory_buffer_) {
-    list->SetGraphicsRootShaderResourceView(5, guest_memory_buffer_->GetGPUVirtualAddress());
+    D3D12_GPU_DESCRIPTOR_HANDLE heap_start = srv_heap_->GetGPUDescriptorHandleForHeapStart();
+    list->SetGraphicsRootDescriptorTable(6, heap_start);
+    if (guest_memory_buffer_) {
+      D3D12_GPU_DESCRIPTOR_HANDLE raw_mem_gpu = heap_start;
+      raw_mem_gpu.ptr += 128ull * srv_descriptor_size_;
+      list->SetGraphicsRootDescriptorTable(5, raw_mem_gpu);
+      last_xe_mem_gpu_ = guest_memory_buffer_->GetGPUVirtualAddress();
+    }
   }
 }
 
@@ -573,37 +713,20 @@ const std::vector<uint8_t>& D3D12Renderer::GetOrLoadShaderBytecode(uint64_t hash
   if (hash == 0) return s_empty;
 
   auto& cache = (std::strcmp(stage, "vs") == 0) ? vs_bytecodes_ : ps_bytecodes_;
+  // 1. Obtener en tiempo O(1) desde la cache precargada en RAM (sin I/O de disco ni compilacion bloqueante en mitad del frame)
   auto it = cache.find(hash);
   if (it != cache.end()) {
     return it->second;
   }
 
-  // 1. Cargar bytecode .cso precompilado
+  // 2. Fallback: cargar .cso precompilado si fue añadido después del arranque
   std::vector<uint8_t> cso = LoadShaderBytecodeFromDisk(hash, stage);
   if (!cso.empty()) {
     cache[hash] = std::move(cso);
     return cache[hash];
   }
 
-  // 2. Si no hay .cso, compilar desde .hlsl si existe
-  std::string hlsl = LoadShaderSourceFromDisk(hash, stage);
-  if (!hlsl.empty()) {
-    ComPtr<ID3DBlob> blob, errors;
-    NativeShaderInclude include_handler;
-    const char* profile = (std::strcmp(stage, "vs") == 0) ? "vs_5_0" : "ps_5_0";
-    HRESULT hr = D3DCompile(
-        hlsl.data(), hlsl.size(), "native_shader.hlsl", nullptr, &include_handler,
-        "main", profile, D3DCOMPILE_OPTIMIZATION_LEVEL1 | D3DCOMPILE_IEEE_STRICTNESS, 0, &blob, &errors);
-    if (SUCCEEDED(hr) && blob) {
-      std::vector<uint8_t> compiled(reinterpret_cast<const uint8_t*>(blob->GetBufferPointer()),
-                                    reinterpret_cast<const uint8_t*>(blob->GetBufferPointer()) + blob->GetBufferSize());
-      SaveShaderBytecodeToDisk(hash, stage, blob->GetBufferPointer(), blob->GetBufferSize());
-      cache[hash] = std::move(compiled);
-      return cache[hash];
-    }
-  }
-
-  cache[hash] = {}; // Cache negativo
+  cache[hash] = {}; // Cache negativo inmediato (nunca bloquear el hilo con D3DCompile sincrono)
   return cache[hash];
 }
 
@@ -747,10 +870,10 @@ void D3D12Renderer::RenderDraw(const DrawCommand& cmd, const uint8_t* guest_memo
 
   // 1. Obtener o compilar PSO para este Draw
   ID3D12PipelineState* pso = GetOrCreatePipelineState(cmd);
-  if (cmd.state.vertex_shader.hash != 0 && !pso) {
-    return; // Si el shader existe pero no pudo crearse el PSO, evitar fallo GPU
+  if (!pso) {
+    return; // En D3D12 es obligatorio un PSO valido antes de emitir DrawInstanced / DrawIndexedInstanced
   }
-  if (pso && pso != last_bound_pso_) {
+  if (pso != last_bound_pso_) {
     list->SetPipelineState(pso);
     last_bound_pso_ = pso;
   }
@@ -758,7 +881,7 @@ void D3D12Renderer::RenderDraw(const DrawCommand& cmd, const uint8_t* guest_memo
   // 2. Actualizar constantes en el ring buffer de upload (con cache de buffer para omitir memcpys identicos)
   auto alloc_block = [&](const void* data, uint32_t size) -> D3D12_GPU_VIRTUAL_ADDRESS {
     uint32_t aligned = (size + 255) & ~255u;
-    if (constant_offset_ + aligned > (4u << 20)) constant_offset_ = 0;
+    if (constant_offset_ + aligned > (16u << 20)) constant_offset_ = 0;
     uint32_t cur = constant_offset_;
     std::memcpy(constant_upload_ptr_ + cur, data, size);
     constant_offset_ += aligned;
@@ -790,46 +913,64 @@ void D3D12Renderer::RenderDraw(const DrawCommand& cmd, const uint8_t* guest_memo
   std::memcpy(bl_data + 32, cmd.state.constants.loop_consts, sizeof(cmd.state.constants.loop_consts));
   bind_root_cb(2, upload_or_reuse(2, cmd.state.constants.bool_version, bl_data, sizeof(bl_data)));
 
-  bind_root_cb(3, upload_or_reuse(3, cmd.state.constants.fetch_version, cmd.state.constants.fetch_consts, sizeof(cmd.state.constants.fetch_consts)));
+  uint32_t wrapped_fetch[192];
+  std::memcpy(wrapped_fetch, cmd.state.constants.fetch_consts, sizeof(wrapped_fetch));
+  if (guest_memory_capacity_ > 0) {
+    static const uint32_t kVfcSlots[] = {95, 94, 93, 0};
+    for (uint32_t s : kVfcSlots) {
+      uint32_t w0 = wrapped_fetch[s * 2 + 0];
+      if ((w0 & 3u) == 3u) {
+        uint32_t addr = (w0 & 0x1FFFFFFCu) % guest_memory_capacity_;
+        wrapped_fetch[s * 2 + 0] = addr | (w0 & 3u);
+      }
+    }
+  }
+  bind_root_cb(3, upload_or_reuse(3, cmd.state.constants.fetch_version, wrapped_fetch, sizeof(wrapped_fetch)));
   bind_root_cb(4, upload_or_reuse(4, cmd.state.constants.system_version, &cmd.state.constants.system, sizeof(cmd.state.constants.system)));
 
-  // 3. Subir geometria de vertices a guest_memory_ptr_ (t0: xe_mem)
-  if (guest_memory_ptr_ && guest_memory_base) {
-    constexpr uint32_t kRawMemBytes = 512u << 20;
+  // 3. Subir geometria de vertices a guest_memory_ptr_ (t0: xe_mem) con cache O(1) de firma y frame
+  if (guest_memory_ptr_ && guest_memory_base && guest_memory_capacity_ > 0) {
+    constexpr uint32_t kGuestPhysBytes = 512u << 20;
     static const uint32_t kKnownVfcSlots[] = {95, 94, 93};
     const bool uses_vfc0 = (cmd.state.vertex_shader.hash == 0x1E6883FCCDE1F688ull);
 
     auto upload_slot = [&](uint32_t slot) {
+      if (slot >= 96) return;
       uint32_t vaddr = cmd.state.constants.fetch_consts[slot * 2 + 0];
+      if ((vaddr & 3u) != 3u) return; // Solo constantes de fetch de tipo vertex buffer (type == 3)
       uint32_t phys_addr = (vaddr & 0x1FFFFFFFu) & ~63u;
 
-      if (phys_addr >= 0x00010000 && phys_addr < kRawMemBytes) {
-        uint32_t count = cmd.is_indexed ? (cmd.index_count > 0 ? cmd.index_count : 1024u)
-                                        : (cmd.vertex_count > 0 ? cmd.vertex_count : 1024u);
-        uint32_t upload_size = std::min(kRawMemBytes - phys_addr, std::max(count * 64u, 4096u));
-        upload_size = std::min(upload_size, 262144u);
+      if (phys_addr >= 0x00010000 && phys_addr < kGuestPhysBytes) {
+        uint32_t count = cmd.is_indexed ? (cmd.index_count > 0 ? cmd.index_count : 256u)
+                                        : (cmd.vertex_count > 0 ? cmd.vertex_count : 256u);
+        uint32_t upload_size = std::min(kGuestPhysBytes - phys_addr, std::max(count * 32u, 4096u));
+        upload_size = std::min(upload_size, 65536u);
 
-        uint32_t page_start = phys_addr >> 16;
-        uint32_t page_end = (phys_addr + upload_size - 1) >> 16;
-        if (page_end >= 8192) page_end = 8191;
+        uint32_t dst_offset = phys_addr % guest_memory_capacity_;
+        if (dst_offset + upload_size > guest_memory_capacity_) {
+          upload_size = guest_memory_capacity_ - dst_offset;
+        }
+        if (upload_size < 64) return;
 
-        bool all_uploaded = true;
-        for (uint32_t p = page_start; p <= page_end; ++p) {
-          if ((uploaded_pages_mask_[p >> 6] & (1ULL << (p & 63))) == 0) {
-            all_uploaded = false;
-            break;
-          }
+        const uint32_t idx = (phys_addr >> 6) & (kVbCacheEntries - 1);
+        auto& entry = vb_cache_[idx];
+        if (entry.phys_addr == phys_addr && entry.last_frame == frame_counter_) {
+          return; // Ya subido este frame, 0 sobrecarga de CPU y sin memcpy
         }
 
-        if (!all_uploaded) {
-          const uint8_t* src_ptr = guest_memory_base + phys_addr;
-          size_t safe_bytes = GetReadableBytes(src_ptr, upload_size);
-          if (safe_bytes >= 64) {
-            std::memcpy(guest_memory_ptr_ + phys_addr, src_ptr, safe_bytes);
-            for (uint32_t p = page_start; p <= page_end; ++p) {
-              uploaded_pages_mask_[p >> 6] |= (1ULL << (p & 63));
-            }
-          }
+        const uint8_t* src_ptr = guest_memory_base + phys_addr;
+        const uint64_t sig = SafeReadSignature(src_ptr);
+        if (sig == 0) return;
+
+        if (entry.phys_addr == phys_addr && entry.signature == sig) {
+          entry.last_frame = frame_counter_;
+          return; // Geometria estatica identica entre frames, 0 memcpy
+        }
+
+        if (SafeMemoryCopy(guest_memory_ptr_ + dst_offset, src_ptr, upload_size)) {
+          entry.phys_addr = phys_addr;
+          entry.last_frame = frame_counter_;
+          entry.signature = sig;
         }
       }
     };
@@ -839,11 +980,6 @@ void D3D12Renderer::RenderDraw(const DrawCommand& cmd, const uint8_t* guest_memo
     }
     if (uses_vfc0) {
       upload_slot(0);
-    }
-
-    if (last_xe_mem_gpu_ != guest_memory_buffer_->GetGPUVirtualAddress()) {
-      list->SetGraphicsRootShaderResourceView(5, guest_memory_buffer_->GetGPUVirtualAddress());
-      last_xe_mem_gpu_ = guest_memory_buffer_->GetGPUVirtualAddress();
     }
   }
 
@@ -882,7 +1018,7 @@ void D3D12Renderer::RenderDraw(const DrawCommand& cmd, const uint8_t* guest_memo
   }
 
   // 6. Draw indexed o Draw instanced
-  if (cmd.is_indexed && cmd.index_count > 0) {
+  if (cmd.is_indexed && cmd.index_count > 0 && cmd.index_count <= 65536) {
     if (cmd.index_buffer_address && guest_memory_base) {
       uint32_t idx_addr = cmd.index_buffer_address & 0x1FFFFFFFu;
       if (idx_addr >= 0x00010000 && idx_addr < (512u << 20)) {
@@ -896,36 +1032,16 @@ void D3D12Renderer::RenderDraw(const DrawCommand& cmd, const uint8_t* guest_memo
           uint32_t total_bytes = cmd.index_count * idx_stride;
 
           size_t safe_ib_bytes = GetReadableBytes(idx_bytes, total_bytes);
-          if (safe_ib_bytes >= total_bytes) {
-            ID3D12Device* dev = device_ctx_.GetDevice();
-            if (!ib_upload_buffer_ || ib_upload_size_ < total_bytes) {
-              if (ib_upload_buffer_) {
-                ib_upload_buffer_->Unmap(0, nullptr);
-                ib_upload_buffer_.Reset();
-              }
-              ib_upload_size_ = (total_bytes + 65535) & ~65535u;
-              D3D12_HEAP_PROPERTIES hp = {};
-              hp.Type = D3D12_HEAP_TYPE_UPLOAD;
-              D3D12_RESOURCE_DESC rd = {};
-              rd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
-              rd.Width = ib_upload_size_;
-              rd.Height = 1;
-              rd.DepthOrArraySize = 1;
-              rd.MipLevels = 1;
-              rd.SampleDesc.Count = 1;
-              rd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
-
-              dev->CreateCommittedResource(
-                  &hp, D3D12_HEAP_FLAG_NONE, &rd, D3D12_RESOURCE_STATE_GENERIC_READ, nullptr,
-                  IID_PPV_ARGS(&ib_upload_buffer_));
-              D3D12_RANGE r = {0, 0};
-              ib_upload_buffer_->Map(0, &r, reinterpret_cast<void**>(&ib_upload_ptr_));
+          if (safe_ib_bytes >= total_bytes && ib_upload_ptr_ && total_bytes <= ib_upload_size_) {
+            uint32_t aligned = (total_bytes + 15u) & ~15u;
+            if (ib_offset_ + aligned > ib_upload_size_) {
+              ib_offset_ = 0;
             }
-
-            if (ib_upload_ptr_) {
-              std::memcpy(ib_upload_ptr_, idx_bytes, total_bytes);
+            uint32_t cur_ib_off = ib_offset_;
+            if (SafeMemoryCopy(ib_upload_ptr_ + cur_ib_off, idx_bytes, total_bytes)) {
+              ib_offset_ += aligned;
               D3D12_INDEX_BUFFER_VIEW ibv = {};
-              ibv.BufferLocation = ib_upload_buffer_->GetGPUVirtualAddress();
+              ibv.BufferLocation = ib_upload_buffer_->GetGPUVirtualAddress() + cur_ib_off;
               ibv.SizeInBytes = total_bytes;
               ibv.Format = ifmt;
               list->IASetIndexBuffer(&ibv);
@@ -938,13 +1054,16 @@ void D3D12Renderer::RenderDraw(const DrawCommand& cmd, const uint8_t* guest_memo
         }
       }
     }
-  } else if (cmd.vertex_count > 0) {
+  } else if (!cmd.is_indexed && cmd.vertex_count > 0 && cmd.vertex_count <= 65536) {
     list->DrawInstanced(cmd.vertex_count, 1, 0, 0);
   }
 }
 
 void D3D12Renderer::RenderResolve(const ResolveCommand& cmd) {
-  // Resolves en D3D12
+  if (cmd.dest_texture_address != 0) {
+    // Invalidar cache de fetch version para que el siguiente draw detecte cualquier textura resuelta nueva
+    last_cb_version_[3] = 0xFFFFFFFFu;
+  }
 }
 
 void D3D12Renderer::EndFrame() {
@@ -984,12 +1103,15 @@ void D3D12Renderer::Shutdown() {
   vs_bytecodes_.clear();
   ps_bytecodes_.clear();
   rect_gs_bytecode_.clear();
+  std::memset(vb_cache_, 0, sizeof(vb_cache_));
 
   if (ib_upload_buffer_) {
-    ib_upload_buffer_->Unmap(0, nullptr);
+    D3D12_RANGE empty_range = {0, 0};
+    ib_upload_buffer_->Unmap(0, &empty_range);
     ib_upload_buffer_.Reset();
     ib_upload_ptr_ = nullptr;
     ib_upload_size_ = 0;
+    ib_offset_ = 0;
   }
 
   if (guest_memory_buffer_) {
@@ -1006,6 +1128,9 @@ void D3D12Renderer::Shutdown() {
     constant_upload_ptr_ = nullptr;
   }
 
+  dummy_texture_2d_.Reset();
+  dummy_texture_3d_.Reset();
+  dummy_texture_cube_.Reset();
   srv_heap_.Reset();
   root_signature_.Reset();
   device_ctx_.Shutdown();

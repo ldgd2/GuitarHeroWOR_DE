@@ -19,12 +19,19 @@ import { applySkin, DEFAULT_SKIN } from './skin.js';
 import { prepareIK, solveIK } from './ik.js';
 import { editCam, editorOnly, onFrame, scene, view } from './scene.js';
 import { applyCapture } from '../rig/apply.js';
-import { prepareFace } from '../rig/faceRig.js';
+import * as CAPM from '../capture/capture.js';
+import { applyFaceRig, FB as FACE_FB, prepareFace, skinComp } from '../rig/faceRig.js';
 import { placeIkTargets, prepareBody } from '../rig/bodyRig.js';
 import { applyPoseLayers } from '../rig/poseLayer.js';
 import { applyTextures, loader, nodePos, nodeQuat } from './venue.js';
 
 const BASE_POSE = { drummer: 'drum_s1t3' };          // pose sobre la que se suman las capas aditivas
+// Bucle de espera del juego: sin ningun Band_PlayLoop el musico se queda en su pose de espera (las canciones del
+// juego empiezan con estos *_notempo en t=0). Se puede cambiar por musico en la pista de bucles.
+export const GAME_IDLE = {
+  guitarist: ['guit_greg_notempo_01', 'Guit_Greg_NoTempo_01_F'], bassist: ['Guit_Greg_NoTempo_02', 'Guit_Greg_NoTempo_02_F'],
+  vocalist: ['sing_greg_notempo', 'sing_greg_notempo_f'], drummer: ['drum_loop_generic_100', 'drum_loop_generic_100'],
+};
 const IDLE = { drummer: 'drum_loop_generic_100' };   // si la cancion no da nada a ese musico
 const group = new THREE.Group(); scene.add(group);
 const chars = {};
@@ -120,8 +127,10 @@ function pick(role, t, c) {
       return { src: 'loop', id, lt, loop: true, name, node: role };
     }
   }
-  const idle = IDLE[role] && animId(IDLE[role]);
-  return idle ? { src: 'loop', id: idle, lt: t / 1000, loop: true, name: IDLE[role] + ' (generico)', node: role } : null;
+  // sin bucles (o antes del primero): el de espera del juego
+  const gi = GAME_IDLE[role], idName = gi && (c.gender === 'f' ? gi[1] : gi[0]);
+  const idle = (idName && animId(idName)) || (IDLE[role] && animId(IDLE[role]));
+  return idle ? { src: 'loop', id: idle, lt: t / 1000, loop: true, name: (S.animById.get(idle) || idName) + ' (espera del juego)', node: role } : null;
 }
 
 const tv = new THREE.Vector3(), tq = new THREE.Quaternion();
@@ -230,6 +239,17 @@ function poseRole(role, c, t, blendDt) {
   return { p, baseName, waiting, d, base };
 }
 
+// posa un musico en t sin fundidos ni captura (base para convertir la captura en retoque)
+export function poseRoleAt(role, t) {
+  const c = chars[role]; if (!c?.root) return null;
+  poseRole(role, c, t, null); c.root.updateMatrixWorld(true);
+  return c;
+}
+// posa a toda la banda en t sin fundidos (para muestrear camaras que siguen a un musico)
+export function poseBandAt(t) {
+  for (const role of ROLES) { const c = chars[role]; if (c?.root) { poseRole(role, c, t, null); c.root.updateMatrixWorld(true); } }
+}
+
 function update(dt) {
   if ((prefetchT -= dt) <= 0) { prefetchT = 0.4; prefetch(); }
   group.visible = VIEW.band;
@@ -286,5 +306,5 @@ export async function bakeRole(role, t0, n, bones, posBones) {
   return out;
 }
 onFrame(update);
-if (new URLSearchParams(location.search).has('debug')) window.__band = { chars, S, update, scene, editCam, THREE };   // pruebas automaticas
+if (new URLSearchParams(location.search).has('debug')) window.__band = { chars, S, update, scene, editCam, THREE, face: { applyFaceRig, FB: FACE_FB, skinComp }, cap: CAPM, applyCapture };   // pruebas automaticas
 

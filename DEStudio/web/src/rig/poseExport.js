@@ -42,7 +42,7 @@ export async function materializePoses(P, warnings, onProgress) {
       let bones;
       try { bones = await bakeRole(role, t, n, CLIP_BONES, POS_BONES); }
       catch (err) { warnings.push(`Retoque "${L.name}": ${err.message}; no se exporta.`); break; }
-      const name = `es_pose_${song}_${role.slice(0, 3)}_${t}`;
+      const name = `es_pose_${song}_${role.slice(0, 3)}_${t < 0 ? 'm' + -t : t}`;   // sin signo: el nombre solo admite letras, cifras y _
       const ska = await api('/api/anim/make', { method: 'POST', body: JSON.stringify({ name, n, bones }) });
       P.skas = (P.skas || []).filter(x => x.id !== ska.id).concat([ska]);
       const key = parseInt(ska.id, 16); registerName(key, name);

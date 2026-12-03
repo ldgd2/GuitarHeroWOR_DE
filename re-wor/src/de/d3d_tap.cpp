@@ -11,6 +11,9 @@
 #include "de/d3d_tap.hpp"
 #include "nativegfx/device/device_tracker.hpp"
 
+#include <rex/hash.h>
+#include <unordered_map>
+
 #include "generated/re_wor_pch.h"
 
 namespace re_wor::de::d3dtap {
@@ -20,16 +23,47 @@ thread_local int t_depth = 0;   // llamadas enganchadas anidadas
 thread_local uint32_t t_span_begin = 0;
 thread_local std::vector<Span> t_spans;
 
-// La llamada se entrega al siguiente evento (otra llamada, cambio de segmento fuera de llamada, swap), con su ultimo
-// tramo alargado hasta el puntero de ese momento: sub_822D18A0 deja el paquete de draw y los vertices pendientes
-// (dev+13652) y quien llama los copia y confirma despues (dev+48 = dev+13652, sub_822D1890). Asi tambien entra lo que
-// escriban funciones no enganchadas entre dos llamadas: la captura es el flujo de ordenes completo.
 struct Pending {
   bool has = false;
   CallInfo c;
   std::vector<Span> spans;
 };
 thread_local Pending t_pend;
+
+// Cache thread-local de hashes XXH3 de microcodigo de shaders por (phys_addr << 16 | ndw)
+thread_local std::unordered_map<uint64_t, uint64_t> t_shader_hash_cache;
+
+struct NativeShaderScanner : Pm4Visitor {
+  const uint8_t* base = nullptr;
+  void Reg(uint32_t, uint32_t) override {}
+  void Packet3(uint32_t op, uint32_t p, uint32_t n) override {
+    uint32_t type = 3, phys_addr = 0, ndw = 0;
+    if (op == 0x27 && n >= 2) {   // IM_LOAD
+      const uint32_t a = Rd(base, p), sz = Rd(base, p + 4);
+      type = a & 3;
+      phys_addr = (a & ~3u) & 0x1FFFFFFFu;
+      ndw = sz & 0xFFFF;
+    } else if (op == 0x2B && n >= 2) {   // IM_LOAD_IMMEDIATE
+      const uint32_t t = Rd(base, p), sz = std::min(Rd(base, p + 4) & 0xFFFF, n - 2);
+      type = t & 3;
+      phys_addr = (p + 8) & 0x1FFFFFFFu;
+      ndw = sz;
+    }
+    if (type < 2 && phys_addr >= 0x1000 && ndw > 0 && ndw <= 4096 && (phys_addr + ndw * 4 <= (512u << 20))) {
+      const uint64_t cache_key = (static_cast<uint64_t>(phys_addr) << 16) | ndw;
+      uint64_t hash = 0;
+      auto it = t_shader_hash_cache.find(cache_key);
+      if (it != t_shader_hash_cache.end()) {
+        hash = it->second;
+      } else {
+        hash = XXH3_64bits(Phys(base, phys_addr), static_cast<size_t>(ndw) * sizeof(uint32_t));
+        if (t_shader_hash_cache.size() > 2048) t_shader_hash_cache.clear();
+        t_shader_hash_cache[cache_key] = hash;
+      }
+      nativegfx::DeviceTracker::Instance().OnShaderLoaded(type, phys_addr, ndw, hash);
+    }
+  }
+};
 
 bool AnyConsumer() {
   return devmap::Enabled() || framecap::Enabled() || nativegfx::DeviceTracker::Instance().IsEnabled();
@@ -41,7 +75,18 @@ void Dispatch(const uint8_t* base, Pending& p) {
   for (const Span& sp : p.spans) p.c.spans_ok = p.c.spans_ok && sp.end >= sp.begin && sp.end - sp.begin < (1u << 20);
   if (devmap::Enabled()) devmap::OnCall(base, p.c);
   if (framecap::Enabled()) framecap::OnCall(base, p.c);
-  if (nativegfx::DeviceTracker::Instance().IsEnabled()) {
+  if (nativegfx::DeviceTracker::Instance().IsEnabled() && p.c.dev >= 0x00010000) {
+    if (p.c.spans_ok && !p.spans.empty()) {
+      // Los comandos de dibujo indexados puros solo emiten DRAW_INDX, nunca IM_LOAD de shaders
+      const bool is_pure_draw = (p.c.func == 0x822D18A0 || p.c.func == 0x822D1D80 ||
+                                 p.c.func == 0x822D2170 || p.c.func == 0x822D6180 ||
+                                 p.c.func == 0x822E4538);
+      if (!is_pure_draw) {
+        NativeShaderScanner scanner;
+        scanner.base = base;
+        Walk(base, p.spans, scanner);
+      }
+    }
     nativegfx::DeviceTracker::Instance().OnD3DCall(base, p.c.func, p.c.dev, p.c.args);
   }
   p.has = false;
@@ -51,6 +96,7 @@ void Dispatch(const uint8_t* base, Pending& p) {
 
 void Walk(const uint8_t* base, const std::vector<Span>& spans, Pm4Visitor& v) {
   for (const Span& sp : spans) {
+    if (sp.end <= sp.begin) continue;
     uint32_t p = sp.begin + 4;
     while (p <= sp.end) {
       const uint32_t h = Rd(base, p);
@@ -121,7 +167,7 @@ void Leave(const uint8_t* base, CallInfo& c, bool outer) {
   t_depth = 0;
   t_spans.push_back({t_span_begin, Rd(base, c.dev + kCmdWritePtr)});
   t_pend.c = c;
-  t_pend.spans = t_spans;
+  t_pend.spans.swap(t_spans);
   t_pend.has = true;
 }
 

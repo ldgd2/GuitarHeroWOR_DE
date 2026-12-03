@@ -23,7 +23,7 @@ Sintaxis (parecida a la de Neversoft):
         return y = <x>
     endscript
 
-Valores: 12, -3, 1.5, "texto", w"texto ancho", qs(0x1234abcd), nombre, #0x1234abcd (clave), $global,
+Valores: 12, -3, 1.5, "texto", w"texto ancho", qs(0x1234abcd), nombre, #0x1234abcd (clave), $global, $<local> (la global de ese nombre),
 <local>, <...> (todos los parametros), {estructura}, [array], (expresion).
 Un '-' pegado a un numero es el signo (-1); para restar, con espacio: <x> - 1.
 Operadores: = (asignar y comparar), != < > <= >= + - * / . , : not and or.
@@ -64,6 +64,7 @@ TOKEN = re.compile(r'''
   | (?P<float>-?\d+\.\d*|-?\.\d+)
   | (?P<int>-?\d+)
   | (?P<glob>\$[A-Za-z_][A-Za-z0-9_]*)
+  | (?P<gloc>\$<[A-Za-z_][A-Za-z0-9_]*>)
   | (?P<path>[A-Za-z]:/[A-Za-z0-9_/\.]+)
   | (?P<name>[A-Za-z_][A-Za-z0-9_/\\.]*[A-Za-z0-9_]|[A-Za-z_])
   | (?P<op>!=|<=|>=|[{}\[\]()=<>+\-*/.,:])
@@ -183,6 +184,8 @@ def emit_value(out: bytearray, t, line):
         out += b'\x2D\x16' + struct.pack('<I', qbkey(text[1:-1]))
     elif kind == 'glob':
         out += b'\x4B\x16' + struct.pack('<I', qbkey(text[1:]))
+    elif kind == 'gloc':   # $<x>: la global cuyo nombre esta en la variable x
+        out += b'K-' + struct.pack('<I', qbkey(text[2:-1]))
     elif kind == 'path':   # ruta de un recurso (c:/gh6_burn/...): su clave, como un nombre
         out += b'' + struct.pack('<I', qbkey(text))
     elif kind == 'name':

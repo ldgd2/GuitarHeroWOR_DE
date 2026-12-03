@@ -15,6 +15,7 @@
 #include <vector>
 #include <map>
 #include <set>
+#include <unordered_set>
 
 #include <toml++/toml.hpp>
 
@@ -118,18 +119,36 @@ void ModManager::Rescan() {
 void ModManager::RescanLocked() {
   std::vector<ModInfo> found;
   std::error_code ec;
+  // Mods en mods/<Mod>/ y tambien en carpetas de categoria: mods/<categoria>/<Mod>/ (p. ej. mods/ui/MiTema),
+  // cuando la carpeta de primer nivel no es un mod (sin mod.toml ni data/). El id es "categoria/Mod".
+  std::vector<std::pair<std::filesystem::path, std::string>> candidates;
   for (auto it = std::filesystem::directory_iterator(root_, ec);
        !ec && it != std::filesystem::directory_iterator(); it.increment(ec)) {
     if (!it->is_directory(ec)) continue;
     std::string folder = it->path().filename().string();
     if (folder.empty() || kReservedFolders.count(ToLower(folder))) continue;
+    std::error_code ec2;
+    if (!std::filesystem::exists(it->path() / "mod.toml", ec2) &&
+        !std::filesystem::is_directory(it->path() / "data", ec2)) {
+      for (auto sub = std::filesystem::directory_iterator(it->path(), ec2);
+           !ec2 && sub != std::filesystem::directory_iterator(); sub.increment(ec2)) {
+        if (!sub->is_directory(ec2)) continue;
+        std::string name = sub->path().filename().string();
+        if (name.empty() || name[0] == '_' || !std::filesystem::exists(sub->path() / "mod.toml", ec2)) continue;
+        candidates.emplace_back(sub->path(), folder + "/" + name);
+      }
+      continue;
+    }
+    candidates.emplace_back(it->path(), folder);
+  }
 
+  for (const auto& [mod_path, folder] : candidates) {
     ModInfo info;
     info.folder = folder;
     info.name = folder;
-    info.path = it->path();
+    info.path = mod_path;
 
-    auto manifest = it->path() / "mod.toml";
+    auto manifest = mod_path / "mod.toml";
     if (std::filesystem::exists(manifest, ec)) {
       try {
         auto tbl = toml::parse_file(manifest.string());
@@ -139,12 +158,13 @@ void ModManager::RescanLocked() {
         info.version = tbl["version"].value_or(std::string());
         info.description = tbl["description"].value_or(std::string());
         info.type = ToLower(tbl["type"].value_or(std::string("other")));
+        info.exclusive = ToLower(tbl["exclusivo"].value_or(std::string()));
       } catch (const toml::parse_error& e) {
         info.description = std::string("mod.toml invalido: ") + std::string(e.description());
       }
     }
 
-    auto data_dir = it->path() / "data";
+    auto data_dir = mod_path / "data";
     if (!std::filesystem::is_directory(data_dir, ec)) {
       // Sin carpeta data/ no hay nada que cargar; se lista igualmente para avisar.
       if (!info.has_manifest) continue;
@@ -178,6 +198,11 @@ void ModManager::RescanLocked() {
   std::sort(found.begin(), found.end(),
             [](const ModInfo& a, const ModInfo& b) { return a.folder < b.folder; });
   for (auto& m : found) ordered.push_back(Slot{std::move(m), nullptr});
+  // Grupos exclusivos: se queda activo el primero; uno recien instalado va al final y no le quita el sitio.
+  std::unordered_set<std::string> taken;
+  for (auto& s : ordered) {
+    if (s.info.enabled && !s.info.exclusive.empty() && !taken.insert(s.info.exclusive).second) s.info.enabled = false;
+  }
 
   // Conservar contadores de la sesion.
   for (auto& slot : ordered) {
@@ -205,7 +230,13 @@ std::vector<ModInfo> ModManager::List() {
 void ModManager::SetEnabled(const std::string& folder, bool enabled) {
   std::unique_lock lock(mutex_);
   for (auto& s : slots_) {
-    if (s.info.folder == folder) s.info.enabled = enabled;
+    if (s.info.folder != folder) continue;
+    s.info.enabled = enabled;
+    if (!enabled || s.info.exclusive.empty()) break;
+    for (auto& other : slots_) {
+      if (&other != &s && other.info.exclusive == s.info.exclusive) other.info.enabled = false;
+    }
+    break;
   }
 }
 
@@ -326,17 +357,35 @@ size_t ModManager::ApplyOverrides(const ResolveBaseFn& resolve_base) {
   {
     std::error_code ec;
     auto pak_mods = re_wor::core::get_assets_directory() / "data" / "pak" / "mods";
-    for (auto it = std::filesystem::directory_iterator(pak_mods, ec);
-         !ec && it != std::filesystem::directory_iterator(); it.increment(ec)) {
-      if (!it->is_regular_file(ec)) continue;
-      std::string fname = it->path().filename().string();
-      std::string lf = ToLower(fname);
-      if (lf.size() < 8 || (lf.rfind(".pak.xen") != lf.size() - 8 && lf.rfind(".pab.xen") != lf.size() - 8)) {
-        continue;
+    if (std::filesystem::exists(pak_mods, ec)) {
+      std::string active_theme;
+      {
+        std::lock_guard cfg_lock(Mutex());
+        active_theme = Get().game.ui_theme;
       }
-      std::string key = "data\\pak\\" + fname;
-      if (!files.count(ToLower(key))) {
-        files.emplace(ToLower(key), std::make_pair(key, Source{SIZE_MAX, "assets/data/pak/mods", it->path()}));
+
+      for (auto it = std::filesystem::recursive_directory_iterator(pak_mods, ec);
+           !ec && it != std::filesystem::recursive_directory_iterator(); it.increment(ec)) {
+        if (!it->is_regular_file(ec)) continue;
+
+        // Si el archivo esta dentro de pak/mods/ui/..., solo se carga si coincide con el ui_theme activo
+        auto rel = std::filesystem::relative(it->path(), pak_mods, ec);
+        std::string rel_str = rel.generic_string();
+        if (rel_str.rfind("ui/", 0) == 0) {
+          if (active_theme.empty()) continue; // Ningun tema de UI activo
+          std::string theme_prefix = "ui/" + active_theme + "/";
+          if (rel_str.rfind(theme_prefix, 0) != 0) continue; // No es el tema activo
+        }
+
+        std::string fname = it->path().filename().string();
+        std::string lf = ToLower(fname);
+        if (lf.size() < 8 || (lf.rfind(".pak.xen") != lf.size() - 8 && lf.rfind(".pab.xen") != lf.size() - 8)) {
+          continue;
+        }
+        std::string key = (lf.rfind("z_", 0) == 0) ? ("data\\zones\\" + fname) : ("data\\pak\\" + fname);
+        if (!files.count(ToLower(key))) {
+          files.emplace(ToLower(key), std::make_pair(key, Source{SIZE_MAX, "assets/data/pak/mods", it->path()}));
+        }
       }
     }
   }

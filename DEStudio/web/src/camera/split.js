@@ -23,7 +23,7 @@ export function revealTimes(proj, e) {
 }
 
 // fuentes de camara de una franja
-export const STRIP_SOURCES = [['own', 'Camara propia (toma del editor)'], ['perf', 'Camara del escenario (de la actuacion)'],
+export const STRIP_SOURCES = [['own', 'Camara propia (toma del editor)'], ['prop', 'Camara colocada en la escena'], ['perf', 'Camara del escenario (de la actuacion)'],
   ['live', 'La camara de la cancion, en vivo'], ['game', 'La camara de la cancion, congelada al aparecer']];
 // modo que lee el juego (m0..m3): 0 congelada, 1 con claves exportadas (propia o de escenario), 2 en vivo
 export const stripMode = c => c.cam === 'live' ? 2 : c.cam === 'game' ? 0 : 1;
@@ -44,6 +44,8 @@ export function stripCfg(e, i) {
 // toma "virtual" de la franja para worldPose(): empieza al aparecer y su movimiento dura "anim" segundos
 export function stripShot(e, i, at) {
   const c = stripCfg(e, i);
+  // camara colocada: en vivo (con su animacion) hasta el final del efecto
+  if (c.cam === 'prop') return { id: 9000 + e.id * 4 + i, t: at, dur: Math.max(50, e.t + e.dur - at), role: c.role, preset: 'prop', cam: c.prop, p: c.p, fx: {} };
   return { id: 9000 + e.id * 4 + i, t: at, dur: Math.max(50, (c.anim ?? 1.5) * 1000), role: c.role, preset: c.preset, framing: c.framing, p: c.p, fx: {} };
 }
 // instante de la toma virtual: el movimiento se para al terminar "anim"

@@ -121,14 +121,22 @@ description = "{title} - {artist} ({year})"
         except Exception as ex:
             print(f"[CustomSong] Advertencia al escanear stems: {ex}")
 
+    # 2b. Audio que suena en el juego (<id>_1/_2/_3/_preview.fsb.xen): los .mp3 sueltos solo los usa el editor.
+    # La cancion NO entra sola en la lista del juego: anadirla reinicia la partida (ver
+    # tools/wtde2wor/register_song.py, que se lanza a mano).
+    if stems_copied:
+        try:
+            from midi_chart import build_fsb
+            build_fsb(stems_copied, song_id, music_dir, Path(str(stems_folder).strip().strip('"')))
+        except Exception as ex:
+            print(f"[CustomSong] Advertencia: no se pudo crear el audio del juego (.fsb): {ex}")
+
     # 3. Preparar PAK base
     template_path, old_name = find_template_pak()
     raw = template_path.read_bytes()
     if raw[:4] == b"CHNK":
         raw = dechnk(raw)
     ents, last, first = read_pak(raw)
-
-    new_ctx = qbkey(song_id)
 
     # Calcular duración en ms
     duration_ms = 180000  # 3 minutos por defecto
@@ -151,59 +159,30 @@ description = "{title} - {artist} ({year})"
     initial_chart.fretbars = fretbars
     note_bytes = chart_to_note(initial_chart)
 
-    k_old_note = qbkey(f"songs{BS}{old_name}.note")
-    k_old_perf = qbkey(f"songs{BS}{old_name}.perf")
-    k_old_mid = qbkey(f"songs{BS}{old_name}.mid.qb")
-
-    k_new_note = qbkey(f"songs{BS}{song_id}.note")
-    k_new_perf = qbkey(f"songs{BS}{song_id}.perf")
-    k_new_mid = qbkey(f"songs{BS}{song_id}.mid.qb")
-
-    new_ents = []
-    found_note = False
-
-    for e in ents:
-        if e.fullname == k_old_note:
-            new_ents.append(PakEntry(e.type, new_ctx, k_new_note, k_new_note, 0, 0, note_bytes))
-            found_note = True
-        elif e.fullname == k_old_perf:
-            new_ents.append(PakEntry(e.type, new_ctx, k_new_perf, k_new_perf, 0, 0, e.data))
-        elif e.fullname == k_old_mid:
-            try:
-                q = QbFile(e.data)
-                for it in q.items:
-                    for suffix in ["_fretbars", "_anim_notes", "_drums_notes", "_crowd_notes", "_lightshow_notes"]:
-                        if it.name == qbkey(f"{old_name}{suffix}"):
-                            it.name = qbkey(f"{song_id}{suffix}")
-                e_data = q.build()
-            except Exception:
-                e_data = e.data
-            new_ents.append(PakEntry(e.type, new_ctx, k_new_mid, k_new_mid, 0, 0, e_data))
-        elif e.type == 0xCD452536 and len(e.data) > 0:
-            try:
-                q = QbFile(e.data)
-                changed = False
-                for it in q.items:
-                    if it.name == qbkey(f"{old_name}_scriptevents"):
-                        it.name = qbkey(f"{song_id}_scriptevents")
-                        changed = True
-                    elif it.name == qbkey(f"{old_name}_facial"):
-                        it.name = qbkey(f"{song_id}_facial")
-                        changed = True
-                e_data = q.build() if changed else e.data
-            except Exception:
-                e_data = e.data
-            new_ents.append(PakEntry(e.type, new_ctx, e.fullname, e.fullname, 0, 0, e_data))
-        else:
-            new_ents.append(PakEntry(e.type, new_ctx, e.fullname, e.fullname, 0, 0, e.data))
-
-    if not found_note:
-        # Añadir entrada .note si no existía con el nombre de plantilla
-        new_ents.append(PakEntry(0xA7F505C4, new_ctx, k_new_note, k_new_note, 0, 0, note_bytes))
+    # Renombrado completo de la plantilla (rutas, contexto, nombre de cada entrada, items de los .qb, secciones del
+    # .perf y el .qb de scriptevents), igual que las customs de GHWT:DE. Renombrar solo las rutas dejaba el
+    # nombre de las entradas y los .mid.qs/_rms.qd con el de la plantilla: el juego cargaba el audio pero no
+    # encontraba las notas (pista vacia).
+    from build_customs import rename_song_pak
+    renamed = rename_song_pak(write_pak(ents, header_area=first, last=last), old_name, song_id)
+    ents, last, first = read_pak(renamed)
+    k_note = qbkey(f"songs{BS}{song_id}.note")
+    note_e = next((e for e in ents if e.fullname == k_note), None)
+    if note_e is None:
+        raise RuntimeError(f"la plantilla {template_path.name} no tiene .note")
+    note_e.data = note_bytes
 
     out_pak = songs_dir / f"{song_id}_song.pak.xen"
-    pak_bytes = write_pak(new_ents, header_area=first, last=last)
+    pak_bytes = write_pak(ents, header_area=first, last=last)
     out_pak.write_bytes(pak_bytes)
+    # La curva de volumen lleva dentro la clave <id>_RMS_MAP: con la de la plantilla el juego crashea al empezar
+    # la cancion (GetRMSData). Se rehace con el audio del juego si se pudo crear.
+    if all((music_dir / f"{song_id}_{k}.fsb.xen").exists() for k in ("1", "2", "3")):
+        try:
+            from midi_chart import update_rms
+            update_rms(out_pak, song_id, music_dir)
+        except Exception as ex:
+            print(f"[CustomSong] Advertencia: no se pudo rehacer la curva de volumen: {ex}")
 
     song_pak_id = f"mod:{mod_name}/{song_id}_song.pak.xen"
 

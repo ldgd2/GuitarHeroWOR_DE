@@ -1,5 +1,5 @@
-// CAPTURA DE FRAMES (render nativo, fase 3a: docs/RENDER_NATIVO.md). Diagnostico, apagado salvo con la variable de
-// entorno REWOR_FRAMECAP=1.
+// CAPTURA DE FRAMES (render nativo, fase 3a: docs/RENDER_NATIVO.md). Diagnostico. Con REWOR_FRAMECAP=1 siempre
+// activa; sin ella se activa sola al aparecer el archivo de disparo (se mira cada 30 swaps) y se apaga al terminar.
 //
 // Graba un frame entero tal como lo pide el D3D de la 360, para reproducirlo fuera del juego con el render propio
 // (tools: reproductor de capturas). Se dispara creando el archivo cache/framecap/capturar (relativo al directorio de
@@ -47,6 +47,9 @@ constexpr uint32_t kTag(const char (&s)[5]) {
 constexpr uint32_t kMaxRange = 64u << 20;   // un rango de memoria mas grande es basura (constante de fetch vieja)
 
 std::atomic<int> g_enabled{-1};
+bool g_by_env = false;      // REWOR_FRAMECAP=1: siempre activa
+uint32_t g_poll = 0;        // sin la variable: se mira el archivo cada 30 swaps
+int g_arm = 0;              // swaps de calentamiento (ver los shaders activos) antes de grabar
 std::atomic_flag g_lock = ATOMIC_FLAG_INIT;
 bool g_recording = false;
 uint32_t g_frame_no = 0;
@@ -64,7 +67,10 @@ struct FetchUse {
 std::map<std::pair<uint32_t, uint32_t>, FetchUse> g_fetch_cache;   // (direccion, palabras) -> constantes usadas
 
 // por captura
-std::set<std::pair<uint32_t, uint32_t>> g_emitted_shaders;
+// (direccion, palabras) -> hash del microcodigo. El D3D de la 360 PARCHEA el microcodigo en memoria antes de cada draw
+// (el paso de los vertices de cada stream va dentro de las instrucciones vfetch): el mismo shader en la misma direccion
+// cambia de un draw a otro y hay que volver a grabarlo cuando cambia su contenido.
+std::map<std::pair<uint32_t, uint32_t>, uint64_t> g_emitted_shaders;
 std::map<std::pair<uint32_t, uint32_t>, uint64_t> g_emitted_mem;   // (direccion, bytes) -> hash
 std::set<std::pair<uint32_t, uint32_t>> g_emitted_tex;
 uint32_t g_n_calls = 0, g_n_draws = 0, g_n_mem = 0;
@@ -145,7 +151,11 @@ const FetchUse& Fetches(const uint8_t* base, const ShaderRef& s) {
 }
 
 void EmitShader(const uint8_t* base, uint32_t type, const ShaderRef& s) {
-  if (!s.addr || !g_emitted_shaders.insert({s.addr, s.ndw}).second) return;
+  if (!s.addr) return;
+  const uint64_t h = Hash(Phys(base, s.addr), size_t(s.ndw) * 4);
+  auto it = g_emitted_shaders.find({s.addr, s.ndw});
+  if (it != g_emitted_shaders.end() && it->second == h) return;
+  g_emitted_shaders[{s.addr, s.ndw}] = h;
   const size_t c = BeginChunk(kTag("SHDR"));
   Put32(type);
   Put32(s.addr);
@@ -298,6 +308,37 @@ void StartRecording(const uint8_t* base) {
   g_recording = true;
 }
 
+// imagen del emulador: se pide unos swaps despues (la GPU emulada va por detras de las llamadas del juego)
+GuestOutputFn g_emu_fn = nullptr;
+void* g_emu_ctx = nullptr;
+int g_emu_wait = 0;
+void SaveEmulatorImage() {
+  uint32_t w = 0, h = 0;
+  size_t stride = 0;
+  std::vector<uint8_t> px;
+  if (!g_emu_fn || !g_emu_fn(g_emu_ctx, w, h, stride, px) || !w || !h) {
+    TRACE("[FrameCap] no se pudo leer la imagen del emulador");
+    return;
+  }
+  const std::string path = "cache/framecap/frame_" + std::to_string(g_frame_no) + "_emulador.bmp";
+  FILE* f = std::fopen(path.c_str(), "wb");
+  if (!f) return;
+  const uint32_t row = w * 3, pad = (4 - row % 4) % 4, img = (row + pad) * h;
+  uint8_t hd[54] = {'B', 'M'};
+  auto put = [&](int o, uint32_t v) { std::memcpy(hd + o, &v, 4); };
+  put(2, 54 + img); put(10, 54); put(14, 40); put(18, w); put(22, h);
+  hd[26] = 1; hd[28] = 24; put(34, img);
+  std::fwrite(hd, 1, 54, f);
+  std::vector<uint8_t> line(row + pad, 0);
+  for (uint32_t y = 0; y < h; ++y) {   // BMP: de abajo arriba, BGR
+    const uint8_t* s = px.data() + size_t(h - 1 - y) * stride;
+    for (uint32_t x = 0; x < w; ++x) { line[x * 3] = s[x * 4 + 2]; line[x * 3 + 1] = s[x * 4 + 1]; line[x * 3 + 2] = s[x * 4]; }
+    std::fwrite(line.data(), 1, line.size(), f);
+  }
+  std::fclose(f);
+  TRACE("[FrameCap] " << path << " (" << w << "x" << h << ")");
+}
+
 void FinishRecording() {
   const size_t c = BeginChunk(kTag("SWAP"));
   EndChunk(c);
@@ -316,6 +357,17 @@ void FinishRecording() {
   }
   g_out.clear();
   g_out.shrink_to_fit();
+  g_emu_wait = 3;
+}
+// sin la variable de entorno: activarse al ver el archivo, y apagarse al terminar (no cuesta nada mientras tanto)
+bool PollTrigger() {
+  if (++g_poll % 30) return false;
+  std::error_code ec;
+  if (!fs::exists("cache/framecap/capturar", ec)) return false;
+  g_enabled.store(1, std::memory_order_relaxed);
+  g_arm = 3;
+  TRACE("[FrameCap] archivo de captura visto: grabando en unos frames");
+  return true;
 }
 
 struct Lock {
@@ -328,11 +380,17 @@ struct Lock {
 
 }  // namespace
 
+void SetGuestOutputCapture(GuestOutputFn fn, void* ctx) {
+  g_emu_fn = fn;
+  g_emu_ctx = ctx;
+}
+
 bool Enabled() {
   int e = g_enabled.load(std::memory_order_relaxed);
   if (e < 0) {
     char v[4] = {};
     e = (GetEnvironmentVariableA("REWOR_FRAMECAP", v, sizeof(v)) > 0 && v[0] == '1') ? 1 : 0;
+    g_by_env = e != 0;
     if (e) TRACE("[FrameCap] captura de frames activa: crear cache/framecap/capturar para grabar el siguiente frame");
     g_enabled.store(e, std::memory_order_relaxed);
   }
@@ -358,8 +416,18 @@ void OnCall(const uint8_t* base, const d3dtap::CallInfo& c) {
 
   for (const auto& l : col.loads)
     if (l.first < 2) EmitShader(base, l.first, l.second);
+  if (col.draws)   // parcheado sin volver a cargarlo: se graba otra vez si su contenido cambio
+    for (uint32_t t = 0; t < 2; ++t) EmitShader(base, t, g_active[t]);
   if (col.draws) EmitFetchMemory(base, col);
   for (const auto& m : col.mem) EmitMem(base, m.first, m.second, false);
+  // resolve: el rectangulo son tres vertices float2 en la constante de fetch 0, y el D3D los deja en el buffer de
+  // ordenes FUERA de los tramos de la llamada; sin esto el reproductor lee ceros (copias de 8x8)
+  if (c.func == 0x822E4538) {
+    uint32_t f0 = Rd(base, c.dev + d3dtap::kShadowOffset);
+    for (const auto& r : col.regs)
+      if (r.first == 0x4800) f0 = r.second;
+    if ((f0 & 3) == 3) EmitMem(base, f0 & ~3u, 32, false);
+  }
 
   const size_t ch = BeginChunk(kTag("CALL"));
   Put32(c.func);
@@ -379,11 +447,19 @@ void OnCall(const uint8_t* base, const d3dtap::CallInfo& c) {
 }
 
 void OnSwap(const uint8_t* base) {
-  if (!Enabled()) return;
+  if (!Enabled()) {
+    PollTrigger();
+    return;
+  }
   Lock lock;
+  if (g_arm > 0 && --g_arm > 0) return;
   if (g_recording) {
     FinishRecording();
     return;
+  }
+  if (g_emu_wait > 0 && --g_emu_wait == 0) {
+    SaveEmulatorImage();
+    if (!g_by_env) g_enabled.store(0, std::memory_order_relaxed);
   }
   std::error_code ec;
   if (fs::exists("cache/framecap/capturar", ec)) {

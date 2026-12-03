@@ -2,6 +2,7 @@
 // Implementacion del renderizador nativo completo (Fase 4).
 #include "nativegfx/full/full_pipeline.hpp"
 #include "nativegfx/backend/backend_factory.hpp"
+#include "plugins/ui_skin_replacer/ui_skin_replacer.hpp"
 
 namespace re_wor::nativegfx {
 
@@ -59,6 +60,10 @@ void FullPipeline::OnDraw(const DrawCommand& cmd) {
   if (!enabled_ || !renderer_) return;
 
   ++total_native_draws_;
+
+  if (plugins::UiSkinReplacer::Instance().IsActive()) {
+    plugins::UiSkinReplacer::Instance().InterceptDraw(const_cast<DrawCommand&>(cmd), const_cast<uint8_t*>(guest_memory_base_));
+  }
 
   // En la Fase 4: TODO se procesa por el backend nativo (Escenario 3D, Autopista de notas y HUD 2D)
   renderer_->RenderDraw(cmd, guest_memory_base_);

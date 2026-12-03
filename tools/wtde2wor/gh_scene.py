@@ -256,7 +256,22 @@ def sector_meshes(d: bytes) -> dict[int, list[int]]:
     return out
 
 
+def sectors_using_templates(d: bytes, mat_tpl: dict[int, int], templates: set[int]) -> set[int]:
+    """Claves de los sectores con alguna malla cuyo material (buscado en mat_tpl: checksum -> plantilla, de
+    todas las escenas del pak) usa una de esas plantillas."""
+    if detect(d) != "wor" or not templates:
+        return set()
+    L = layout(d)
+    S = L.scene
+    out = set()
+    for name, meshes in sector_meshes(d).items():
+        if any(mat_tpl.get(u32(d, S + L.off_mesh + m * WOR_SMESH + 0x50)) in templates for m in meshes):
+            out.add(name)
+    return out
+
+
 SHRINK = 0.001
+BILLBOARD_DROP = 10000.0
 
 
 def blank_sectors(d: bytes, keys: set[int]) -> tuple[bytes, int]:
@@ -276,6 +291,16 @@ def blank_sectors(d: bytes, keys: set[int]) -> tuple[bytes, int]:
             off, stride, _, cnt = struct.unpack_from(">IBBH", d, mo + 0x10)
             vb = S + off + 32                      # los vertices van tras una cabecera de 32 bytes
             if not off or not cnt or stride < 12 or vb + cnt * stride > len(out):
+                continue
+            if u32(d, mo + 0x24) & 0x1000 and stride >= 24:
+                # malla de cartel (bit 12): tras la posicion va el pivote, y el tamano lo pone el sombreador
+                # (los destellos de WT miden casi 0 en vertices y salen como rectangulos gigantes). Encogerla no
+                # sirve: se baja entera (posicion y pivote) BILLBOARD_DROP metros, fuera de cualquier camara.
+                for v in range(cnt):
+                    for at in (vb + v * stride, vb + v * stride + 12):
+                        x, y, z = struct.unpack_from(">3f", out, at)
+                        struct.pack_into(">3f", out, at, x, y - BILLBOARD_DROP, z)
+                n += 1
                 continue
             pts = [struct.unpack_from(">3f", out, vb + v * stride) for v in range(cnt)]
             c = [sum(p[a] for p in pts) / cnt for a in range(3)]

@@ -198,6 +198,7 @@ struct HotkeyConfig {
 struct GameConfig {
   std::string language = "en";   // en, es, fr, de, it
   std::string game_path = "";    // Ruta personalizada donde residen los datos del juego
+  std::string ui_theme = "";     // Subcarpeta dentro de assets/data/pak/mods/ui (ej: "GH_WorldTour", "GH3", "BandHero")
 };
 
 // Seccion [band]. Alineacion de miembros de la banda (cantante, baterista, bajista, guitarrista).

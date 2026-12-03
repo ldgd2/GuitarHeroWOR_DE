@@ -12,6 +12,38 @@ using Microsoft::WRL::ComPtr;
 
 namespace {
 
+static bool SafeMemoryCopy(void* dst, const void* src, size_t size) {
+#ifdef _WIN32
+  __try {
+    std::memcpy(dst, src, size);
+    return true;
+  } __except (EXCEPTION_EXECUTE_HANDLER) {
+    return false;
+  }
+#else
+  std::memcpy(dst, src, size);
+  return true;
+#endif
+}
+
+static uint64_t SafeReadSignature(const uint8_t* src) {
+#ifdef _WIN32
+  __try {
+    const uint64_t* q = reinterpret_cast<const uint64_t*>(src);
+    return (q[0] ^ (q[1] * 0x9E3779B97F4A7C15ull) ^ (q[2] << 13) ^ q[3]) | 1ull;
+  } __except (EXCEPTION_EXECUTE_HANDLER) {
+    return 0;
+  }
+#else
+  const uint64_t* q = reinterpret_cast<const uint64_t*>(src);
+  return (q[0] ^ (q[1] * 0x9E3779B97F4A7C15ull) ^ (q[2] << 13) ^ q[3]) | 1ull;
+#endif
+}
+
+static inline size_t GetReadableBytes(const void* ptr, size_t max_size) {
+  if (!ptr || max_size == 0) return 0;
+  return max_size;
+}
 
 ComPtr<ID3D11Buffer> CreateConstantBuffer(ID3D11Device* dev, UINT size) {
   D3D11_BUFFER_DESC desc = {};
@@ -94,7 +126,6 @@ void D3D11Renderer::BeginFrame() {
 
   is_frame_active_ = true;
   texture_cache_.BeginFrame(frame_counter_++);
-  std::memset(uploaded_pages_mask_, 0, sizeof(uploaded_pages_mask_));
   last_blend_state_ = nullptr;
   std::memset(last_blend_factor_, 0, sizeof(last_blend_factor_));
   last_ds_state_ = nullptr;
@@ -255,41 +286,38 @@ void D3D11Renderer::RenderDraw(const DrawCommand& cmd, const uint8_t* guest_memo
       uint32_t phys_addr = (vaddr & 0x1FFFFFFFu) & ~63u;
 
       if (phys_addr >= 0x00010000 && phys_addr < kRawMemBytes) {
-        uint32_t count = cmd.is_indexed ? (cmd.index_count > 0 ? cmd.index_count : 1024u)
-                                        : (cmd.vertex_count > 0 ? cmd.vertex_count : 1024u);
-        uint32_t upload_size = std::min(kRawMemBytes - phys_addr, std::max(count * 64u, 4096u));
-        upload_size = std::min(upload_size, 262144u);
+        uint32_t count = cmd.is_indexed ? (cmd.index_count > 0 ? cmd.index_count : 512u)
+                                        : (cmd.vertex_count > 0 ? cmd.vertex_count : 512u);
+        uint32_t upload_size = std::min(kRawMemBytes - phys_addr, std::max(count * 32u, 4096u));
+        upload_size = std::min(upload_size, 65536u);
 
-        uint32_t page_start = phys_addr >> 16;
-        uint32_t page_end = (phys_addr + upload_size - 1) >> 16;
-        if (page_end >= 8192) page_end = 8191;
-
-        bool all_uploaded = true;
-        for (uint32_t p = page_start; p <= page_end; ++p) {
-          if ((uploaded_pages_mask_[p >> 6] & (1ULL << (p & 63))) == 0) {
-            all_uploaded = false;
-            break;
-          }
+        const uint32_t idx = (phys_addr >> 6) & (kVbCacheEntries - 1);
+        auto& entry = vb_cache_[idx];
+        if (entry.phys_addr == phys_addr && entry.last_frame == frame_counter_) {
+          return;
         }
 
-        if (!all_uploaded) {
-          const uint8_t* src_ptr = guest_memory_base + phys_addr;
-          size_t safe_bytes = (phys_addr >= 0x00010000 && (phys_addr + upload_size <= kRawMemBytes)) ? upload_size : 0;
-          if (safe_bytes >= 64) {
-            D3D11_BOX box = {};
-            box.left = phys_addr;
-            box.right = phys_addr + static_cast<UINT>(safe_bytes);
-            box.top = 0;
-            box.bottom = 1;
-            box.front = 0;
-            box.back = 1;
-            ctx->UpdateSubresource(guest_memory_buffer_.Get(), 0, &box, src_ptr, 0, 0);
+        const uint8_t* src_ptr = guest_memory_base + phys_addr;
+        const uint64_t sig = SafeReadSignature(src_ptr);
+        if (sig == 0) return;
 
-            for (uint32_t p = page_start; p <= page_end; ++p) {
-              uploaded_pages_mask_[p >> 6] |= (1ULL << (p & 63));
-            }
-          }
+        if (entry.phys_addr == phys_addr && entry.signature == sig) {
+          entry.last_frame = frame_counter_;
+          return;
         }
+
+        D3D11_BOX box = {};
+        box.left = phys_addr;
+        box.right = phys_addr + upload_size;
+        box.top = 0;
+        box.bottom = 1;
+        box.front = 0;
+        box.back = 1;
+        ctx->UpdateSubresource(guest_memory_buffer_.Get(), 0, &box, src_ptr, 0, 0);
+
+        entry.phys_addr = phys_addr;
+        entry.last_frame = frame_counter_;
+        entry.signature = sig;
       }
     };
 
@@ -309,6 +337,9 @@ void D3D11Renderer::RenderDraw(const DrawCommand& cmd, const uint8_t* guest_memo
 
   // 5. Texturas y Samplers con cache de ranura y filtro de redundancia
   if (cmd.state.constants.fetch_version != last_draw_fetch_version_) {
+    ID3D11ShaderResourceView* d2d = texture_cache_.GetDummySRV(TextureDimension::TwoD);
+    ID3D11ShaderResourceView* d3d = texture_cache_.GetDummySRV(TextureDimension::ThreeD);
+    ID3D11ShaderResourceView* dcube = texture_cache_.GetDummySRV(TextureDimension::Cube);
     for (uint32_t i = 0; i < 32; ++i) {
       const auto& tex_desc = cmd.state.bound_textures[i];
       if (tex_desc.width > 0 && tex_desc.IsValid()) {
@@ -347,6 +378,20 @@ void D3D11Renderer::RenderDraw(const DrawCommand& cmd, const uint8_t* guest_memo
             last_bound_sampler_[i] = smp;
           }
         }
+      } else {
+        // Vincular texturas dummy 1x1 en ranuras vacias para que GetDimensions() nunca lea descriptores nulos
+        if (d2d && last_bound_srv_[1 + i] == nullptr) {
+          ctx->PSSetShaderResources(1 + i, 1, &d2d);
+          last_bound_srv_[1 + i] = d2d;
+        }
+        if (d3d && last_bound_srv_[33 + i] == nullptr) {
+          ctx->PSSetShaderResources(33 + i, 1, &d3d);
+          last_bound_srv_[33 + i] = d3d;
+        }
+        if (dcube && last_bound_srv_[65 + i] == nullptr) {
+          ctx->PSSetShaderResources(65 + i, 1, &dcube);
+          last_bound_srv_[65 + i] = dcube;
+        }
       }
     }
     last_draw_fetch_version_ = cmd.state.constants.fetch_version;
@@ -373,7 +418,7 @@ void D3D11Renderer::RenderDraw(const DrawCommand& cmd, const uint8_t* guest_memo
           uint32_t idx_stride = (cmd.index_format == IndexFormat::Index32) ? 4 : 2;
           uint32_t total_bytes = cmd.index_count * idx_stride;
 
-          size_t safe_ib_bytes = (idx_addr >= 0x00010000 && (idx_addr + total_bytes <= (512u << 20))) ? total_bytes : 0;
+          size_t safe_ib_bytes = GetReadableBytes(idx_bytes, total_bytes);
           if (safe_ib_bytes >= total_bytes) {
             ID3D11Device* dev = device_ctx_.GetDevice();
             if (!dynamic_ib_ || dynamic_ib_size_ < total_bytes) {
@@ -390,13 +435,15 @@ void D3D11Renderer::RenderDraw(const DrawCommand& cmd, const uint8_t* guest_memo
             if (dynamic_ib_) {
               D3D11_MAPPED_SUBRESOURCE mapped;
               if (SUCCEEDED(ctx->Map(dynamic_ib_.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) {
-                std::memcpy(mapped.pData, idx_bytes, total_bytes);
+                bool ok = SafeMemoryCopy(mapped.pData, idx_bytes, total_bytes);
                 ctx->Unmap(dynamic_ib_.Get(), 0);
-                ctx->IASetIndexBuffer(dynamic_ib_.Get(), ifmt, 0);
-                ctx->DrawIndexed(cmd.index_count, 0, cmd.base_vertex);
-                last_ib_addr_ = idx_addr;
-                last_ib_count_ = cmd.index_count;
-                last_ib_format_ = cmd.index_format;
+                if (ok) {
+                  ctx->IASetIndexBuffer(dynamic_ib_.Get(), ifmt, 0);
+                  ctx->DrawIndexed(cmd.index_count, 0, cmd.base_vertex);
+                  last_ib_addr_ = idx_addr;
+                  last_ib_count_ = cmd.index_count;
+                  last_ib_format_ = cmd.index_format;
+                }
               }
             }
           }
@@ -444,6 +491,7 @@ void D3D11Renderer::Resize(uint32_t width, uint32_t height) {
 }
 
 void D3D11Renderer::Shutdown() {
+  std::memset(vb_cache_, 0, sizeof(vb_cache_));
   cb_vs_c_.Reset();
   cb_ps_c_.Reset();
   cb_bl_.Reset();

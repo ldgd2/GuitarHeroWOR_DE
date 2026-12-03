@@ -2,6 +2,7 @@
 // Solo vista previa: se dibujan con CSS encima del monitor (y de la vista 3D si se mira por la camara de programa);
 // el glow usa el bloom real del monitor (VIEW.fxBloom). En el juego los hace el motor (native_fx.cpp).
 import { S } from '../core/state.js';
+import { fxAt } from '../camera/fxkeys.js';
 import { VIEW } from '../core/view.js';
 import { ownTrack, trackActive } from '../timeline/layout.js';
 import { drawFx2D, FX2D } from './fx2d.js';
@@ -58,9 +59,9 @@ const smooth = k => { k = Math.min(1, Math.max(0, k)); return k * k * (3 - 2 * k
 // efectos activos en t -> { tipo: {k: intensidad con fundidos, el: s desde el inicio, left: s hasta el final, p: ajustes, e} }
 export function activeFx(t, shot) {
   const out = {};
-  const add = (type, amount, t0, dur, e) => {
+  const add = (type, amount, t0, dur, e, params = null) => {
     const el = (t - t0) / 1000, left = (t0 + dur - t) / 1000;
-    const p = { ...fxDefaults(type), ...(e?.params || {}) };
+    const p = params || { ...fxDefaults(type), ...(e?.params || {}) };
     let k = amount;
     if (p.fin > 0) k *= smooth(el / p.fin);
     if (p.fout > 0) k *= smooth(left / p.fout);
@@ -69,7 +70,8 @@ export function activeFx(t, shot) {
   };
   for (const e of S.proj?.effects || []) {
     if (t < e.t || t >= e.t + e.dur || !trackActive(ownTrack(e, 'fx'))) continue;
-    add(e.type, e.amount ?? 1, e.t, e.dur, e);
+    const v = fxAt(e, t);   // con claves: intensidad y ajustes de este instante
+    add(e.type, v.amount, e.t, e.dur, e, v.params);
   }
   if (shot) for (const [k, on] of Object.entries(shot.fx || {})) if (on) add(k, 1, shot.t, shot.dur, null);
   return out;
@@ -114,6 +116,10 @@ export function applyFx(shot, t) {
   const gl = Math.max(fx.glow ? g('glow') * P('glow', 'intensity') : 0, fx.bloom ? g('bloom') * P('bloom', 'intensity') * 0.7 : 0,
     0.6 * Math.max(g('vaporwave'), g('cyberpunk'), g('miami'), g('golden'), g('dream')));
   VIEW.fxBloom = gl;
+  // aberracion cromatica: separacion real de canales en el monitor (pasada CHROMA de scene.js); sin separacion, la capa antigua
+  const chromaShift = fx.chroma ? P('chroma', 'shift') ?? 6 : 0;
+  VIEW.fxChroma = chromaShift > 0 ? g('chroma') : 0;
+  VIEW.fxChromaP = fx.chroma ? { shift: chromaShift, edge: P('chroma', 'edge') ?? 0.6, angle: P('chroma', 'angle') ?? 0 } : null;
   VIEW.fxBloomThreshold = fx.glow ? P('glow', 'threshold') : fx.bloom ? P('bloom', 'threshold') : null;
   // lente y camara (en el juego: la camara real)
   let rot = 0, sc = 1, tx = 0, ty = 0;
@@ -135,7 +141,7 @@ export function applyFx(shot, t) {
     L.canvas.style.transform = on ? xf : '';
     if (!on) continue;
     L.top.style.height = L.bot.style.height = bar + '%';
-    L.chroma.style.opacity = g('chroma');
+    L.chroma.style.opacity = chromaShift > 0 ? 0 : g('chroma');
     L.flash.style.opacity = Math.max(flash, strobe, red, white);
     L.flash.style.background = red > Math.max(flash, strobe, white) ? '#ff1830' : '#fff';
     const inner = Math.max(5, 70 - 60 * vsize), outer = Math.min(160, inner + 20 + 60 * vsoft);

@@ -18,6 +18,9 @@ import { propObject } from '../viewport/props.js';
 import { COMMON_PARAMS, EFFECTS, fxDefaults } from './presets.js';
 import { revealTimes, stripCfg, stripMode, stripShot, stripTime } from './split.js';
 import { applyStageCam, stageCamFor } from '../viewport/stagecams.js';
+import { inGameReal, sampleMotion } from '../viewport/propanim.js';
+import { realModelJobs } from './realmodels.js';
+import { fkLines } from './fxkeys.js';
 const tmpCam = new THREE.PerspectiveCamera(45, 16 / 9, 0.05, 2000);
 
 const SYNC_EVERY = 2000;          // ms entre eventos de sincronia mientras hay algo que dibujar
@@ -86,12 +89,13 @@ export function buildEdfx(proj, P, shots, worldPose) {
   for (const f of fx) {
     const extra = f.params ? ' ' + Object.entries(f.params).map(([k, v]) => `${k}=${n3(v)}`).join(' ') : '';
     lines.push(`fx ${f.type} ${Math.round(f.t)} ${Math.round(f.dur)} ${n3(f.amount)}${extra}`); windows.push([f.t, f.t + f.dur]);
+    if (f.e) lines.push(...fkLines(f.e, n3));   // claves de intensidad y ajustes (re-wor las interpola)
     // pantalla dividida: camara propia de cada franja (15 fotogramas por segundo desde que aparece)
     if (f.type === 'split' && f.e) {
       const at = revealTimes(proj, f.e);
       at.forEach((t0, i) => {
         const c = stripCfg(f.e, i);
-        if (c.cam !== 'own' && c.cam !== 'perf') return;
+        if (c.cam !== 'own' && c.cam !== 'perf' && c.cam !== 'prop') return;
         const s = stripShot(f.e, i, t0), sel = c.cam === 'perf' ? stageCamFor(c.perf ?? 0, t0) : null;
         if (c.cam === 'perf' && !sel?.cam) return;
         lines.push(`scam ${i} ${Math.round(t0)}`);
@@ -123,9 +127,11 @@ export function buildEdfx(proj, P, shots, worldPose) {
   // linea: native <tipo> <t> <dur> x y z qx qy qz qw r g b v0 v1 v2 <recurso>
   const fixSpot = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI / 2);   // haz del motor (+Z) -> el del editor (-Y)
   let natives = 0;
-  const nativeLine = (kind, p, q, rgb, v, asset) => {
+  // con animacion: "nkey <ms> x y z qx qy qz qw" detras (re-wor mueve el objeto vivo; las particulas no se mueven)
+  const nativeLine = (kind, p, q, rgb, v, asset, fix = null) => {
     const pos = p.pos || [0, 0, 0];
     lines.push(`native ${kind} ${Math.round(pt(p))} ${Math.round(pdur(p))} ${pos.map(n3).join(' ')} ${[q.x, q.y, q.z, q.w].map(n3).join(' ')} ${rgb.map(n3).join(' ')} ${v.map(n3).join(' ')} ${asset}`);
+    if (kind !== 'pfx') for (const [ms, pp, qq] of sampleMotion(p, pt(p), pt(p) + pdur(p), 15, fix)) lines.push(`nkey ${ms} ${[...pp, ...qq].map(n3).join(' ')}`);
     windows.push([pt(p), pt(p) + pdur(p)]);
     natives++;
   };
@@ -133,7 +139,7 @@ export function buildEdfx(proj, P, shots, worldPose) {
     const rot = (p.rot || [0, 0, 0]).map(THREE.MathUtils.degToRad);
     const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(rot[0], rot[1], rot[2]));
     const c = new THREE.Color(p.color || '#ffffff'), rgb = [c.r, c.g, c.b];
-    if (p.kind === 'spot') nativeLine('light', p, q.clone().multiply(fixSpot), rgb, [p.range ?? 8, p.radius ?? 1.2, p.housing ?? 0], 'foco');
+    if (p.kind === 'spot') nativeLine('light', p, q.clone().multiply(fixSpot), rgb, [p.range ?? 8, p.radius ?? 1.2, p.housing ?? 0], 'foco', fixSpot);
     else if (p.kind === 'pyro') { nativeLine('pfx', p, q, rgb, [0, 0, 0], 'gp_fx_fireplume_01'); nativeLine('pfx', p, q, rgb, [0, 0, 0], 'gp_fx_fireplume_bottom_01'); }
     else if (p.kind === 'particles') nativeLine('pfx', p, q, rgb, [0, 0, 0], p.pfx || 'gp_fx_sparkfountain_sparks_01');
     else if (p.kind === 'gamemodel' && p.model) nativeLine('model', p, q, rgb, [0, 0, 0], p.model.replace(/\s+/g, '_'));
@@ -141,7 +147,11 @@ export function buildEdfx(proj, P, shots, worldPose) {
 
   // objetos y textos: toda su duracion. Todas las tomas van con su camara: el hook la usa para dibujar y la
   // escribe en el motor mientras dura la toma.
-  const visual = props.filter(p => !['pyro', 'spot', 'particles', 'gamemodel'].includes(p.kind));
+  // modelos reales (mallas en modo "real"): los convierte el servidor al compilar (P.studio_models)
+  const warns = [];
+  P.studio_models = realModelJobs(proj, props, warns);
+  for (const m of P.studio_models) windows.push([m.t, m.t + m.dur]);
+  const visual = props.filter(p => !['pyro', 'spot', 'particles', 'gamemodel', 'camera'].includes(p.kind) && !inGameReal(p));
   const used = shots;
   for (const s of used) {
     lines.push(`shot ${Math.round(s.t)} ${Math.round(s.dur)}`);
@@ -174,6 +184,7 @@ export function buildEdfx(proj, P, shots, worldPose) {
     lines.push(`sync ${key.toString(16).padStart(8, '0')} ${t}`);
     P.events.push(mkStruct([['int', 'time', t], ['qbkey', 'scr', key], ['struct', 'params', mkStruct([])]]));
   });
-  const info = { fx: fx.length, shots: used.length, props: visual.length - skipped, skipped, pyro, natives, sync: uniq.length };
+  const info = { fx: fx.length, shots: used.length, props: visual.length - skipped, skipped, pyro, natives, sync: uniq.length,
+    real: P.studio_models.length, warns };
   return { text: lines.length > 2 ? lines.join('\n') + '\n' : '', info };
 }

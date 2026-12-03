@@ -1,6 +1,6 @@
 // Reproduccion (avance del tiempo) y atajos de teclado globales.
 import { emit, redo, S, undo } from '../core/state.js';
-import { copySelection, deleteSel, duplicateSelection, hasClipboard, nudgeSelection, pasteAt } from '../timeline/edit.js';
+import { copySelection, cutSelection, deleteSel, duplicateSelection, hasClipboard, nudgeSelection, pasteAt, splitAtCursor } from '../timeline/edit.js';
 import { clearSelection, selList, setSelection } from '../core/selection.js';
 import { toast } from './overlay.js';
 import { follow } from '../timeline/coords.js';
@@ -44,7 +44,9 @@ addEventListener('keydown', e => {
     setSelection([...document.querySelectorAll('#tlScroll .trk:not(.off) .it[data-sel]')].map(el => JSON.parse(el.dataset.sel)));
   }
   else if (e.ctrlKey && e.key.toLowerCase() === 'c' && selList().length && !getSelection()?.toString()) { const n = copySelection(); if (n) toast(`${n} elemento(s) copiados`); }
+  else if (e.ctrlKey && e.key.toLowerCase() === 'x' && selList().length && !getSelection()?.toString()) { e.preventDefault(); const n = cutSelection(); if (n) toast(`${n} elemento(s) cortados`); }
   else if (e.ctrlKey && e.key.toLowerCase() === 'v' && hasClipboard()) { e.preventDefault(); pasteAt(S.t); }
+  else if (e.ctrlKey && e.key.toLowerCase() === 'b' && selList().length) { e.preventDefault(); const n = splitAtCursor(); toast(n ? `${n} toma(s) divididas en el cursor` : 'El cursor no esta dentro de la toma elegida', n ? '' : 'err'); }
   else if (e.ctrlKey && e.key.toLowerCase() === 'd' && selList().length) { e.preventDefault(); duplicateSelection(); }
   else if (e.key === 'Escape' && selList().length) clearSelection();
   else if (e.altKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight') && selList().length) {
@@ -52,4 +54,5 @@ addEventListener('keydown', e => {
     nudgeSelection((e.key === 'ArrowLeft' ? -1 : 1) * (e.shiftKey ? 100 : 10));
   }
 });
+if (new URLSearchParams(location.search).has('debug')) window.__edit = { copySelection, cutSelection, pasteAt, duplicateSelection, splitAtCursor, selList, setSelection: (...a) => import('../core/selection.js').then(m => m.setSelection(...a)) };   // pruebas
 addEventListener('beforeunload', e => { if (S.dirty) e.preventDefault(); });

@@ -11,15 +11,19 @@ import { clipSlotOf } from '../core/roles.js';
 import { charOf } from '../viewport/band.js';
 import { bakeBody, bakeFace } from '../rig/apply.js';
 import { BLEND } from './channels.js';
-import { capCfg, takes } from './capture.js';
+import { capCfg, capRoles, roleDoc, takes } from './capture.js';
 
 const CHUNK = 300;                 // fotogramas a 30/s por animacion (10 s, como las faciales cortas del juego)
 const FPS = 30;
 
-// trozos de hasta 10 s; cada uno empieza en el ultimo fotograma del anterior (sin huecos entre animaciones)
+// trozos de hasta 10 s; cada uno empieza en el ultimo fotograma del anterior (sin huecos entre animaciones).
+// Lo grabado antes del inicio de la cancion (t < 0, p. ej. al pulsar GRABAR justo al empezar) no se exporta: el juego
+// no dispara eventos antes del 0 y el nombre de la animacion no puede llevar signo.
 function chunks(tk) {
-  const total = Math.max(2, Math.floor((tk.t1 - tk.t0) / (1000 / FPS)) + 1), out = [];
-  for (let s = 0; s < total - 1; s += CHUNK) out.push({ t: Math.round(tk.t0 + s * 1000 / FPS), n: Math.min(CHUNK + 1, total - s) });
+  const t0 = Math.max(0, tk.t0);
+  if (tk.t1 - t0 < 1000 / FPS) return [];
+  const total = Math.max(2, Math.floor((tk.t1 - t0) / (1000 / FPS)) + 1), out = [];
+  for (let s = 0; s < total - 1; s += CHUNK) out.push({ t: Math.round(t0 + s * 1000 / FPS), n: Math.min(CHUNK + 1, total - s) });
   return out;
 }
 const inTakes = (list, t) => list.some(tk => t >= tk.t0 - 1 && t <= tk.t1 + 1);
@@ -37,15 +41,17 @@ export async function materializeCapture(P, warnings) {
   const cap = P.capture; if (!cap) return res;
   const song = safe(P.song?.name || 'song');
   // ---- cara ----
-  const fT = cap.face?.frames?.length ? takes('face') : [];
+  // cada musico exporta su ranura
+  for (const role of capRoles('face')) {
+  const fT = takes('face', role);
   if (fT.length) {
-    const cfg = capCfg('face'), role = cfg.role, c = charOf(role);
+    const cfg = { ...capCfg('face'), role }, c = charOf(role);
     if (!c?.root || !c.faceH) warnings.push(`Cara: el modelo de ${role} no esta cargado en el visor (pestana Banda); no se exporta.`);
     else if (!Array.isArray(P.facial)) warnings.push('Cara: no se pudo leer el array de caras de la cancion; vuelve a abrirla y compila otra vez.');
     else {
       const evs = [];
       for (const tk of fT) {
-        const fr = cap.face.frames.slice(tk.i0, tk.i1 + 1);
+        const fr = roleDoc('face', role).frames.slice(tk.i0, tk.i1 + 1);
         const withHead = cfg.exportHead !== false && fr.some(f => typeof f.v[BLEND.length] === 'number');
         for (const ch of chunks(tk)) {
           const key = await makeAnim(P, `es_face_${song}_${role.slice(0, 3)}_${ch.t}`, ch.n, bakeFace(c, ch.t, ch.n, cfg, withHead));
@@ -58,10 +64,12 @@ export async function materializeCapture(P, warnings) {
         && inTakes(fT, val(ev, 'time', 0)))).concat(evs).sort((a, b) => val(a, 'time', 0) - val(b, 'time', 0));
     }
   }
+  }
   // ---- cuerpo ----
-  const bT = cap.body?.frames?.length ? takes('body') : [];
+  for (const role of capRoles('body')) {
+  const bT = takes('body', role);
   if (bT.length) {
-    const cfg = capCfg('body'), role = cfg.role, c = charOf(role);
+    const cfg = { ...capCfg('body'), role }, c = charOf(role);
     if (!c?.root || !c.bodyChar) warnings.push(`Cuerpo: el modelo de ${role} no esta cargado en el visor (pestana Banda); no se exporta.`);
     else {
       // fuera los clips de ese musico que empiezan dentro de lo grabado
@@ -86,6 +94,7 @@ export async function materializeCapture(P, warnings) {
         }
       }
     }
+  }
   }
   return res;
 }

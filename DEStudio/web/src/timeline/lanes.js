@@ -6,10 +6,13 @@ import { cutName } from '../core/cutnames.js';
 import { clipChars, clipDef, clipSpan } from '../song/clips.js';
 import { EFFECTS, PRESETS } from '../camera/presets.js';
 import { lightTrackOf, ownTrack, poseTrack, shotTrack } from './layout.js';
+import { shotLabel } from '../camera/shots.js';
+import { capCfg, takes } from '../capture/capture.js';
+import { GAME_IDLE } from '../viewport/band.js';
 
 export const HEAD = 236;           // ancho de la columna de nombres
 export const TRACK_H = { audio: 64, stem: 30, bars: 30, shots: 40, auto: 32, moment: 32, fx: 32, light: 30, clip: 34, loop: 30,
-  events: 28, note: 28, bandmoment: 22, props: 32, pose: 32 };
+  events: 28, note: 28, bandmoment: 22, props: 32, pose: 32, cap: 30 };
 export const GROUP_H = 30, GROUP_GAP = 10;
 export const animName = k => S.animById.get(hx(k)) || 'animacion ' + hx(k).slice(2, 8);
 const pretty = s => s.replace(/^Band_/, '').replace(/_/g, ' ').replace(/([a-z])([A-Z])/g, '$1 $2');
@@ -20,8 +23,7 @@ export function trackItems(tr) {
     case 'shots':
       (P.shots || []).forEach(s => {
         if (shotTrack(s) !== tr.id) return;
-        const pr = PRESETS[s.preset];
-        out.push({ t: s.t, len: s.dur, label: `${pr?.label || s.preset} · ${ROLE_ES[s.role]}`, color: ROLE_COLOR[s.role],
+        out.push({ t: s.t, len: s.dur, label: s.preset === 'prop' ? shotLabel(s) : `${shotLabel(s)} · ${ROLE_ES[s.role]}`, color: s.preset === 'prop' ? '#4fc3f7' : ROLE_COLOR[s.role],
           sel: { type: 'shot', id: s.id }, resize: true, cls: 'shot', uid: 's' + s.id });
       });
       break;
@@ -46,6 +48,17 @@ export function trackItems(tr) {
           color: ROLE_COLOR[L.role], sel: { type: 'pose', id: L.id }, resize: true, cls: 'pose', uid: 'r' + L.id });
       });
       break;
+    case 'cap': {
+      // tomas de captura de ESE musico (su ranura); cada una es una capa editable
+      for (const tk of takes(tr.cap, tr.role)) {
+        const d = tk.take, keyed = Object.values(d.keys || {}).some(k => k?.length);
+        const st = d.a + (d.off || 0);
+        out.push({ t: st, len: Math.max(30, d.b - d.a), label: `${tr.cap === 'body' ? 'Cuerpo' : 'Rostro'} · toma ${d.id}${d.mute ? ' · silenciada' : ''}${keyed ? ' · con claves' : ''}`,
+          title: `Toma ${d.id} de captura: arrastra para moverla, el borde para recortarla. Doble clic: intensidades con claves`,
+          color: ROLE_COLOR[tr.role] + (d.mute ? '55' : 'cc'), sel: { type: 'take', kind: tr.cap, role: tr.role, id: d.id }, resize: true, cls: 'cap', uid: 'c' + tr.cap + tr.role + d.id });
+      }
+      break;
+    }
     case 'auto': case 'moment':
       P.cameras[tr.kind].forEach((c, i) => {
         const slot = tr.kind === 'moment' ? clipSlotOf(c[2]) : null;
@@ -66,6 +79,11 @@ export function trackItems(tr) {
       const evs = P.events.map((ev, i) => ({ ev, i }))
         .filter(({ ev }) => evScr(ev) === K.Band_PlayLoop && roleOfKey(val(evParams(ev), 'name', 0)) === tr.role)
         .sort((a, b) => evTime(a.ev) - evTime(b.ev));
+      // antes del primer bucle (o sin ninguno) el juego deja al musico en su pose de espera
+      const first = evs.length ? evTime(evs[0].ev) : P.length;
+      if (first > 0 && GAME_IDLE[tr.role]) out.push({ t: 0, len: first, label: `Espera del juego · ${GAME_IDLE[tr.role][0]}`,
+        title: 'Lo que hace el juego cuando la cancion no le da animacion. Clic para cambiarla', color: '#6b7280', cls: 'ghost',
+        sel: { type: 'defloop', role: tr.role } });
       evs.forEach(({ ev, i }, n) => {
         const t = evTime(ev), nx = n + 1 < evs.length ? evTime(evs[n + 1].ev) : P.length;
         out.push({ t, len: Math.max(200, nx - t), label: animName(val(evParams(ev), 'male', 0)), color: ROLE_COLOR[tr.role] + '99', sel: { type: 'event', i } });

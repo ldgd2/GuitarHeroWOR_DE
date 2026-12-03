@@ -139,6 +139,9 @@ def build(proj: dict) -> dict:
     backup = paths.BACKUPS / f"{p.parent.parent.parent.name}__{p.name}.{stamp}"
     shutil.copy2(p, backup)
     p.write_bytes(data)
+    # objetos 3D en modo "modelo real": modelos de WoR en el pak + <cancion>.studio.edfx (sin ellos, se quitan)
+    from .studio_models import apply as apply_studio
+    studio = apply_studio(p, name, proj.get("studio_models"))
     if edfx:
         edfx_path.write_text(edfx, encoding="utf-8")
     elif edfx_path.exists():
@@ -149,8 +152,9 @@ def build(proj: dict) -> dict:
         checks = validate_song_pak(p, name)
     except Exception as ex:  # noqa: BLE001
         checks = [("error", f"no se pudo validar: {ex}")]
+    checks += [("warn", w) for w in studio.get("warnings", [])]
     return {"written": str(p), "backup": str(backup), "added_skas": added, "edfx": str(edfx_path) if edfx else "",
-            "checks": [{"level": lvl, "text": t} for lvl, t in checks]}
+            "studio": studio, "checks": [{"level": lvl, "text": t} for lvl, t in checks]}
 
 
 def restore(song_id: str, backup_name: str) -> str:

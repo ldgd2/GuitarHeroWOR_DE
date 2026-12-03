@@ -19,10 +19,10 @@ cbuffer Fx : register(b0) {
   float4 g_flash;     // destello rgb, alfa
   float4 g_misc;      // fundido a negro, arcoiris, scanlines, grano
   float4 g_misc2;     // vhs, latido, foco (spotlight), iris k
-  float4 g_misc3;     // iris radio (0..1 de media diagonal), rayo k, rayo el, -
+  float4 g_misc3;     // iris radio (0..1 de media diagonal), rayo k, rayo el, aberracion: separacion (px a 1080)
   float4 g_xf;        // 2D: rotacion (grados), escala, tx (%), ty (%)
   float4 g_pk;        // particulas k: humo, lluvia, nieve, confeti
-  float4 g_pk2;       // chispas k, laseres k, -, -
+  float4 g_pk2;       // chispas k, laseres k, aberracion: solo bordes (0..1), aberracion: giro (grados)
   float4 g_pel;       // particulas el: humo, lluvia, nieve, confeti
   float4 g_pel2;      // chispas el, -, -, -
   float4 g_tex;       // fraccion de la textura que ocupa la imagen (x, y): el RT del Xenos es mas grande (pitch EDRAM)
@@ -78,13 +78,13 @@ float4 PSMain(VOut i) : SV_Target {
   float W = g_res.x, H = g_res.y, T = g_res.z;
   float2 p = i.uv * float2(W, H);
   float2 uv;
+  float2 c = float2(W, H) / 2;   // centro (lo usan tambien la vineta, el iris y la aberracion)
   // Optimizacion: en el 99% de los fotogramas no hay transformacion 2D de camara (dutch/vertigo).
   // Omitir calculo de trigonometria (cos/sin), proyeccion y divisiones por pixel.
   [branch]
   if (abs(g_xf.x) < 0.001 && abs(g_xf.y - 1.0) < 0.001 && abs(g_xf.z) < 0.001 && abs(g_xf.w) < 0.001) {
     uv = i.uv;
   } else {
-    float2 c = float2(W, H) / 2;
     float2 q = p - c - float2(g_xf.z * W, g_xf.w * H) / 100;
     float r = -g_xf.x * PI / 180;
     float s, cr;
@@ -103,6 +103,19 @@ float4 PSMain(VOut i) : SV_Target {
     [unroll] for (int k = 0; k < 12; ++k) col += Sample(uv + K[k] * rad / float2(W, H));
     col /= 13;
   } else col = Sample(uv);
+  // aberracion cromatica de verdad: el rojo y el azul se leen desplazados en sentidos opuestos (radial desde el
+  // centro, mas fuerte en los bordes segun g_pk2.z; g_pk2.w gira la direccion)
+  if (g_blur.y > 0 && g_misc3.w > 0) {
+    float2 dc = (uv - 0.5) * float2(W / H, 1);
+    float len0 = length(dc);
+    float2 dir = len0 > 1e-4 ? dc / len0 : float2(1, 0);
+    float ang = g_pk2.w * PI / 180, sa, ca;
+    sincos(ang, sa, ca);
+    dir = float2(dir.x * ca - dir.y * sa, dir.x * sa + dir.y * ca);
+    float amt = g_blur.y * g_misc3.w * H / 1080 * lerp(1, saturate(len0 * 1.6) * saturate(len0 * 1.6), g_pk2.z);
+    float2 d = dir * amt / float2(W, H);
+    col = float3(Sample(uv + d).r, col.g, Sample(uv - d).b);
+  }
   // filtros de color (CSS del editor, ya compuestos)
   float3 lin = col;
   col = float3(dot(g_m0.xyz, lin), dot(g_m1.xyz, lin), dot(g_m2.xyz, lin)) + float3(g_m0.w, g_m1.w, g_m2.w);
@@ -129,8 +142,8 @@ float4 PSMain(VOut i) : SV_Target {
     float3 vc = g_vig.w > 0 ? float3(220, 0, 25) / 255 : g_vigcol.rgb;
     col = lerp(col, vc, a * g_vig.x);
   }
-  // aberracion cromatica (capa en modo "screen")
-  if (g_blur.y > 0) {
+  // aberracion cromatica antigua (capa en modo "screen"): solo si no hay separacion de canales
+  if (g_blur.y > 0 && g_misc3.w <= 0) {
     float4 cc = rp < 55 ? 0 : (rp < 80 ? lerp(float4(0, 0, 0, 0), float4(1, 0, 60 / 255.0, 0.18), (rp - 55) / 25)
                                        : lerp(float4(1, 0, 60 / 255.0, 0.18), float4(0, 160 / 255.0, 1, 0.22), saturate((rp - 80) / 20)));
     float3 s = cc.rgb * cc.a * g_blur.y;

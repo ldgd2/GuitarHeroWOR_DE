@@ -1,0 +1,41 @@
+# Ficha de World Tour: la de referencia. Las demas heredan de esta y solo dicen en que se diferencian.
+nombre = "Guitar Hero World Tour"
+tema = "GH_WorldTour"
+# escenarios que solo tiene este juego: sirven para reconocer la carpeta
+reconocer = ["z_wedding", "z_heaven", "z_wonderland", "z_vegas", "z_whitebox", "z_board_room"]
+
+[textos]
+entrada = "PULSA UN BOTÓN PARA DARLE CAÑA"
+
+# El escenario 3D del menu. Las superficies son las texturas donde se dibujan los menus (clave de su ruta .dds).
+[escenario]
+zona = "z_soundcheck"
+hueco = "Z_Screenshot"                          # zona de WoR cuyo sitio ocupa (ver zona.py)
+# globales de particulas que WoR no tiene; sus texturas ya estan en zones/global.pak.xen de WoR
+particulas = ["gp_fx_soundcheck_frontfog_01", "gp_fx_soundcheck_frontfog_02", "gp_fx_fe_fireworks_sparklerocq",
+              "gp_fx_fe_fireworks_sparklerocket_top_01", "gp_fx_fe_fireworks_sparklerocket_smoke_01",
+              "gp_fx_fe_fireworks_sparklerocket_smoke_02"]
+plantillas = ["viewport_guitarist", "viewport_drummer", "viewport_bassist", "menu_frontend", "menu_item"]
+
+[escenario.superficies]
+principal = "0xb1efb12d"        # Alpha_texture1.dds, la pantalla grande
+guitarrista = "0x733e156c"      # Alpha_texture_guitarist.dds, la espalda de cada rockero
+bateria = "0x8becae33"          # Alpha_texture_drummer.dds
+bajista = "0xe33c1a5c"          # Alpha_texture_basist.dds
+
+# posicion y giro (cuaternion) de cada camara del menu
+[camaras.principal]
+pos = [-28.344543, 0.476313, 7.195768]
+giro = [-0.00072, -0.99706, -0.07604]
+[camaras.opciones]
+pos = [-27.1004, 0.273817, 4.85]
+giro = [-0.002024, 0.995042, 0.097255]
+[camaras.mano_a_mano]
+pos = [-29.75, -0.05, 5.2]
+giro = [-0.00072, -0.99706, -0.07604]
+[camaras.descargas]
+pos = [-28.0003, 0.086454, 3.45351]
+giro = [-0.00375, 0.996232, 0.064155]
+[camaras.sala]
+pos = [0.444145, 1.67508, 5.6426]
+giro = [0.091444, -0.749002, 0.105756]

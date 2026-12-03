@@ -262,6 +262,7 @@ void Load() {
       if (c.game.language != "es" && c.game.language != "fr" && c.game.language != "de" && c.game.language != "it")
         c.game.language = "en";
       c.game.game_path = (*game)["game_path"].value_or(c.game.game_path);
+      c.game.ui_theme = (*game)["ui_theme"].value_or(c.game.ui_theme);
     }
     if (auto band = tbl["band"].as_table()) {
       c.band.vocalist = NormalizeRockerName((*band)["vocalist"].value_or(c.band.vocalist));
@@ -438,6 +439,9 @@ bool Save() {
   toml::table game_tbl{{"language", c.game.language}};
   if (!c.game.game_path.empty()) {
     game_tbl.insert("game_path", c.game.game_path);
+  }
+  if (!c.game.ui_theme.empty()) {
+    game_tbl.insert("ui_theme", c.game.ui_theme);
   }
   root.insert("game", std::move(game_tbl));
   root.insert("band", std::move(band_tbl));

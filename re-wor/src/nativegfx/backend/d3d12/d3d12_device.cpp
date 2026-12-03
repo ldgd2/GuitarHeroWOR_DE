@@ -9,6 +9,16 @@ namespace re_wor::nativegfx {
 
 using Microsoft::WRL::ComPtr;
 
+namespace {
+ID3D12Device* g_external_device = nullptr;
+ID3D12CommandQueue* g_external_queue = nullptr;
+}  // namespace
+
+void D3D12DeviceContext::SetExternalDeviceAndQueue(ID3D12Device* dev, ID3D12CommandQueue* queue) {
+  g_external_device = dev;
+  g_external_queue = queue;
+}
+
 D3D12DeviceContext::D3D12DeviceContext() = default;
 
 D3D12DeviceContext::~D3D12DeviceContext() {
@@ -20,9 +30,39 @@ bool D3D12DeviceContext::Initialize(void* hwnd, uint32_t width, uint32_t height)
   width_ = width ? width : 1920;
   height_ = height ? height : 1080;
 
-  // 1. Crear el dispositivo D3D12
-  HRESULT hr = D3D12CreateDevice(nullptr, D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&device_));
-  if (FAILED(hr)) return false;
+  HRESULT hr = S_OK;
+  if (g_external_device) {
+    // Reutilizar el ID3D12Device existente del proceso para evitar colisiones WDDM / DXGI_ERROR_DEVICE_REMOVED
+    device_ = g_external_device;
+  } else {
+    // 1. Seleccionar el adaptador DXGI de ALTO RENDIMIENTO (GPU dedicada en sistemas híbridos / Optimus)
+    ComPtr<IDXGIFactory4> factory;
+    CreateDXGIFactory2(0, IID_PPV_ARGS(&factory));
+
+    ComPtr<IDXGIAdapter1> chosen_adapter;
+    if (factory) {
+      ComPtr<IDXGIFactory6> factory6;
+      factory.As(&factory6);
+      for (UINT idx = 0;; ++idx) {
+        ComPtr<IDXGIAdapter1> cand;
+        HRESULT enum_hr = factory6
+            ? factory6->EnumAdapterByGpuPreference(idx, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE, IID_PPV_ARGS(&cand))
+            : factory->EnumAdapters1(idx, &cand);
+        if (enum_hr != S_OK || !cand) break;
+        DXGI_ADAPTER_DESC1 desc = {};
+        if (SUCCEEDED(cand->GetDesc1(&desc)) && (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) == 0) {
+          if (SUCCEEDED(D3D12CreateDevice(cand.Get(), D3D_FEATURE_LEVEL_11_0, _uuidof(ID3D12Device), nullptr))) {
+            chosen_adapter = cand;
+            break;
+          }
+        }
+      }
+    }
+
+    // Crear el dispositivo D3D12 sobre el adaptador dedicado (o el predeterminado si no se enumeró)
+    hr = D3D12CreateDevice(chosen_adapter.Get(), D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&device_));
+    if (FAILED(hr)) return false;
+  }
 
   // 2. Crear la cola de comandos directa
   D3D12_COMMAND_QUEUE_DESC queue_desc = {};

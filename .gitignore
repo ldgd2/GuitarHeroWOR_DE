@@ -89,3 +89,6 @@ re-wor/user_backup_*/
 re-wor/Guitar Hero Warriors of Rock.toml
 tools/wormod/settings.json
 /re-wor/dev_bridge.json
+
+# cache de las herramientas de interfaz (indices y zonas convertidas de la copia del usuario)
+/tools/wt_ui/.cache/

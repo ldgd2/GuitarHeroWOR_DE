@@ -207,10 +207,12 @@ enteros (`asuint`), cosa que ningun compilador puede dar por supuesta. `isinf` /
 |---|---|---|---|
 | 1. Shaders | Traductor fuera de linea del microcodigo Xenos (`.xsh`) a HLSL / DXIL y SPIR-V, validado contra el traductor del SDK | todos los shaders listos antes de jugar | Completado |
 | 2. Dispositivo | Mapear la estructura del dispositivo D3D de la 360 (estado, render targets, texturas, buffers) desde lo que vuelcan los draws | leer el estado de cada draw sin PM4 | Completado (`nativegfx/state/`, `device/`) |
-| 3. Hibrido | Render propio solo para el escenario (antes del primer resolve a pantalla completa); autopista y HUD emulados | escenario a 1080p/1440p nativo | Completado (`nativegfx/backend/`, `hybrid/`) |
-| 4. Completo | Todo por el render propio; resolves = copias o alias de texturas; sin EDRAM; emulador de GPU apagado | port grafico real 100% nativo | Completado (`nativegfx/full/`) |
+| 3. Hibrido | Render propio solo para el escenario (antes del primer resolve a pantalla completa); autopista y HUD emulados | escenario a 1080p/1440p nativo | **No funciona.** Hay esqueleto (`nativegfx/backend/`, `hybrid/`), pero se inicia sin ventana (`Initialize(nullptr, ...)`): dibuja fuera de pantalla. Validacion fuera del juego con `tools/xfcplay` (2026-11-27: menu 2D bien, personajes 3D en negro) |
+| 4. Completo | Todo por el render propio; resolves = copias o alias de texturas; sin EDRAM; emulador de GPU apagado | port grafico real 100% nativo | **No funciona.** Esqueleto en `nativegfx/full/`: sin ventana, y `GpuDecoupler` solo guarda un modo que nadie lee (el emulador nunca se apaga) |
 
 ## Arquitectura de Render Nativo Completo (Fase 4)
+
+**Aviso (2026-11-27): lo que sigue es el diseno, no lo que hace el codigo hoy (ver la tabla).**
 
 La Fase 4 (`src/nativegfx/full/`) completa la transicion al renderizado 100% nativo en PC:
 

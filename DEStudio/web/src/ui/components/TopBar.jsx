@@ -39,7 +39,7 @@ export function TopBar() {
     <SongPicker />
     <div className="songname">{P ? (<><b>{P.song.title || P.song.name}{S.dirty && (<i className="dot" title="Cambios sin guardar"></i>)}</b>
       <small className="muted">{P.song.artist ? `${P.song.artist} (${P.song.year || P.song.mod})` : (P.song.editable ? P.song.mod || 'mod' : 'solo referencia')}</small></>) : (<span className="muted">{S.loadingSong ? 'Abriendo...' : 'Ninguna cancion abierta'}</span>)}</div>
-    <i className="tbDiv" /><label className="venue">Escenario <select value={S.venueName || ''} onChange={e => setVenue(e.target.value)}>
+    <i className="tbDiv" /><label className="venue"><span>Escenario</span> <select value={S.venueName || ''} onChange={e => setVenue(e.target.value)}>
       {S.venues.map(v => (<option key={v} value={v}>{v.replace(/^Z_/, '')}</option>))}</select></label>
     <span className="sep"></span>
     <Btn icon="undo" label="Deshacer" title="Deshacer (Ctrl+Z)" onClick={undo} disabled={!S.undo.length} cls="ghost" />
@@ -59,5 +59,5 @@ export function TopBar() {
     <Btn icon="history" label="Copias" title="Copias de seguridad de la cancion" onClick={backups} disabled={!P} cls="ghost" />
     <i className="tbDiv" />
     <Btn icon="build" label="Compilar al juego" title="Escribe la cancion en el mod (con copia de seguridad) y la valida" onClick={build}
-      disabled={!P?.song.editable} cls="primary" /></>);
+      disabled={!P?.song.editable} cls="primary build" /></>);
 }

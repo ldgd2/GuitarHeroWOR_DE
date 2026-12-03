@@ -22,6 +22,7 @@
 #include "de/de_config.hpp"
 #include "de/edfx.hpp"
 #include "de/ui3d.hpp"
+#include "de/battle_input.hpp"
 #include "de/render_sandbox.hpp"
 #include "de/cam_watch.hpp"
 #include "de/d3d_tap.hpp"
@@ -676,6 +677,7 @@ void OnLogicFrameExtras(PPCContext& ctx, uint8_t* base) {
   }
   edfx::OnLogicFrame(base);
   ui3d::OnLogicFrame(base);   // interfaces 3D de DE Studio (ordenes de los scripts, recarga)
+  battle_input::OnLogicFrame(base);   // modo batalla: trastes bloqueados por los ataques
   nativefx::Tick(ctx, base);
   sandbox::OnLogicFrame();
   camwatch::Tick();   // vigia de la camara (diagnostico, una vez)

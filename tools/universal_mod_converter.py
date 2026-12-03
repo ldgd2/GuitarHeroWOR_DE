@@ -259,6 +259,22 @@ def scan_venues() -> tuple[list[dict], list[tuple[Path, Path]]]:
     return sorted(venues.values(), key=lambda v: v["zone"]), copies
 
 
+def scan_menu_zones() -> list[str]:   # sin uso: ver main (limite de zonas)
+    """Zonas de los mods por categoria (mods/<categoria>/<Mod>/data/zones, p. ej. el escenario del menu principal
+    de World Tour en mods/ui/GH_WorldTour). Se registran para que el juego pueda abrirlas (Download_Zones) pero
+    NO son escenarios elegibles: no van a LevelZones."""
+    out = []
+    if MODS.is_dir():
+        for pak in sorted(MODS.glob("*/*/data/zones/z_*.pak.xen")):
+            mod = pak.parents[2]
+            if mod.parent.name.startswith("_") or mod.name.startswith("_") or not (mod / "mod.toml").exists():
+                continue
+            zid = pak.name[:-len(".pak.xen")].lower()
+            if is_main_zone_pak(pak) and zid not in VANILLA_ZONES and zid not in out:
+                out.append(zid)
+    return out
+
+
 # ------------------------------------------------------------------------------------------- personajes
 def load_asset(p: Path) -> bytes:
     """Contenido de un .skin.xen / .tex.xen suelto (descomprimido si viene en CHNK)."""
@@ -691,6 +707,55 @@ def build_venue_paks(venues: list[dict], v_copies: list[tuple[Path, Path]], old:
     return produced, state, redone
 
 
+UI_INPUT_ROOTS = [DATA / "pak" / "mods" / "ui", DATA / "pak" / "mod" / "ui", REPO_ROOT / "mods" / "ui"]
+
+
+def install_ui_themes(quiet: bool) -> list[str]:
+    """Temas de interfaz (pak/mods/ui/<tema> con mod.toml) -> re-wor/mods/ui/<tema>, que carga el juego.
+    Copia solo lo que cambio y quita lo que ya no esta en el origen. Un tema desactivado se renombra con '_'."""
+    done = []
+    for root in UI_INPUT_ROOTS:
+        if not root.is_dir():
+            continue
+        for src in sorted(root.iterdir()):
+            if not src.is_dir() or src.name.startswith("_") or not (src / "mod.toml").exists():
+                continue
+            dst = MODS / "ui" / src.name
+            if dst.resolve() == src.resolve() or src.name in done:
+                continue
+            # pantallas definidas en texto (frontend/*.txt) -> qb/frontend_<pantalla>.qb.xen del tema instalado
+            from wt_ui.frontend import FrontendError, build_dir
+            try:
+                gen = {Path(k): v for k, v in build_dir(src / "frontend").items()}
+            except (FrontendError, SyntaxError, ValueError) as ex:
+                log(f"  interfaz {src.name}: ERROR en frontend: {ex} (se deja la version anterior)", False)
+                gen = {f.relative_to(dst): f.read_bytes() for f in (dst / "qb").glob("frontend_*.qb.xen")} \
+                    if (dst / "qb").is_dir() else {}
+            want = {f.relative_to(src) for f in src.rglob("*") if f.is_file()} - set(gen)
+            copied = 0
+            for rel, data in gen.items():
+                b = dst / rel
+                if not b.exists() or b.read_bytes() != data:
+                    b.parent.mkdir(parents=True, exist_ok=True)
+                    b.write_bytes(data)
+                    copied += 1
+            for rel in sorted(want):
+                a, b = src / rel, dst / rel
+                if not b.exists() or b.stat().st_size != a.stat().st_size or b.stat().st_mtime < a.stat().st_mtime:
+                    b.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(a, b)
+                    copied += 1
+            if dst.is_dir():
+                for f in list(dst.rglob("*")):
+                    if f.is_file() and f.relative_to(dst) not in want and f.relative_to(dst) not in gen:
+                        f.unlink()
+            if gen:
+                log(f"  interfaz {src.name}: {len(gen)} pantalla(s) de frontend/ compilada(s)", quiet)
+            log(f"  interfaz {src.name}: {len(want) + len(gen)} archivo(s), {copied} actualizado(s) -> re-wor/mods/ui/{src.name}", quiet)
+            done.append(src.name)
+    return done
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--personajes", action="store_true",
@@ -708,6 +773,8 @@ def main(argv=None) -> int:
     t0 = time.time()
     log("Importando canciones, escenarios y personajes para WoR...", quiet)
 
+    install_ui_themes(quiet)
+
     if not a.sin_canciones:
         import_songs(a.force, quiet)
 
@@ -717,13 +784,17 @@ def main(argv=None) -> int:
     # necesitan conversion) y con --personajes
     loadable = [c for c in chars if c["format"] in ("wor", "wt")]   # las de WT se convierten (skin_to_wor)
     pending = [c for c in chars if c["format"] not in ("wor", "wt")]
-    # run_game.bat (--auto) no pasa --personajes: conserva la eleccion de la ultima ejecucion manual
+    # run_game.bat (--auto) no pasa --personajes: conserva la eleccion de la ultima ejecucion con --personajes
     prev_manifest = OUT_MOD / "importados.json"
-    keep_chars = a.auto and prev_manifest.exists() and bool(
+    # tambien sin --auto: una ejecucion a mano sin --personajes NO quita los personajes ya registrados
+    keep_chars = prev_manifest.exists() and bool(
         json.loads(prev_manifest.read_text(encoding="utf-8")).get("personajes_registrados"))
     if a.solo_personaje:
         want = [w.lower() for w in a.solo_personaje]
-        loadable = [c for c in loadable if any(w in c["id"].lower() or w in c["name"].lower() for w in want)]
+        ids = {c["id"].lower() for c in loadable}
+        # un id exacto elige solo ese personaje (gerard_way no arrastra a gerard_way_2); si no, por parte del nombre
+        loadable = [c for c in loadable if any(
+            (c["id"].lower() == w) if w in ids else (w in c["id"].lower() or w in c["name"].lower()) for w in want)]
     elif keep_chars and not a.personajes:   # --auto: los mismos que la ultima vez
         last = set(json.loads(prev_manifest.read_text(encoding="utf-8")).get("personajes_registrados", []))
         loadable = [c for c in loadable if c["id"] in last]
@@ -733,7 +804,7 @@ def main(argv=None) -> int:
                                   "mesh": "models/re_imp/prueba_cas/body", "cas_src": "models/talent/skeleton",
                                   "skin_src": None, "tex_src": None, "format": "wor", "source": "cas_pieces",
                                   "unused_meshes": []}]
-    if loadable and not a.personajes:
+    if loadable and not a.personajes and not keep_chars:
         log(f"  personajes: {len(loadable)} con malla de WoR sin registrar (usa --personajes)", quiet)
 
     manifest_path = OUT_MOD / "importados.json"
@@ -759,6 +830,8 @@ def main(argv=None) -> int:
                 p.unlink()
                 removed += 1
 
+    # Las zonas de los mods de interfaz NO se registran: con una zona mas en Download_Zones (20) el juego se
+    # cierra en el splash. tools/port_gh_ui.py pone el escenario del menu en el hueco de una zona de WoR.
     patch_zone_list([v["zone"] for v in venues], quiet, chars_reg, chars)
     qb_src = build_qb(venues, chars_reg)
     qdir = OUT_MOD / "qb"

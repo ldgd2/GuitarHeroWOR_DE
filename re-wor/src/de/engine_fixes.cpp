@@ -10,13 +10,25 @@
 // se cancela: se restauran los registros del juego y SongFileManager devuelve 1 sin dar resultado, que para el
 // script es lo mismo que una seccion vacia. Se apunta en re_wor_trace.log. Fuera de SongFileManager sub_821AE590
 // funciona como siempre.
+#include <algorithm>
+#include <atomic>
 #include <csetjmp>
 #include <cstdint>
+#include <cstring>
 #include <mutex>
 #include <set>
+#include <sstream>
+#include <thread>
+#include <vector>
 
 #include "core/crash_handler.hpp"
 #include "generated/re_wor_pch.h"
+
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#endif
 
 namespace {
 thread_local std::jmp_buf* t_song_file_escape = nullptr;
@@ -89,4 +101,220 @@ extern "C" REX_FUNC(sub_821AF560) {   // SongFileManager
 extern "C" void __imp__sub_8215F450(PPCContext& __restrict ctx, uint8_t* base);
 extern "C" REX_FUNC(sub_8215F450) {
   GuardedSongLookup<__imp__sub_8215F450>(ctx, base);
+}
+
+// Memoria principal del juego. sub_820D0430 devuelve su tamano fijo (372 MB) y el arranque (sub_82392A08) reserva de
+// una vez esa cantidad menos 12 MB. heap_song son 9 MB: un pak de cancion mayor (casi todas las de World Tour y las
+// propias) se carga entero en lo que quede libre de esta memoria, unos 12,8 MB. Si no cabia, la cancion no se
+// registraba y el juego se cerraba al empezarla (Access Violation en __imp__sub_821E3168 + 0x13a). En la consola el
+// ejecutable y el sistema salen de los mismos 512 MB; aqui van aparte, asi que hay sitio de sobra para dar mas.
+extern "C" REX_FUNC(sub_820D0430) {
+  constexpr uint32_t kOriginal = 5952u << 16;
+  constexpr uint32_t kExtra = 48u << 20;
+  TRACE("[Arreglos] memoria principal del juego: " << ((kOriginal + kExtra) >> 20) << " MB (original "
+                                                   << (kOriginal >> 20) << ")");
+  ctx.r3.s64 = kOriginal + kExtra;
+}
+
+// Duracion de una animacion por su nombre (la pide cada AnimTree al empezar una animacion). Cierre intermitente al
+// empezar una cancion o al entrar en la sala, mientras se cargan paks de animaciones: la animacion se encuentra, pero
+// el puntero a su cabecera (datos + 4) es basura y la lectura de la duracion cae fuera de la memoria (Access Violation
+// en __imp__sub_8245DC90 + 0x300). La causa de fondo no esta confirmada. Aqui se comprueba el puntero: si no vale, se
+// responde lo mismo que el juego cuando la animacion no existe y se apunta cual era en re_wor_trace.log.
+namespace {
+bool ReadGuest32(uint8_t* base, uint32_t addr, uint32_t* out) {
+  if (addr < 0x10000u || (addr & 3u)) return false;
+#ifdef _WIN32   // sin __try: clang no captura los fallos de una lectura directa dentro de la misma funcion
+  uint32_t raw = 0;
+  SIZE_T got = 0;
+  if (!ReadProcessMemory(GetCurrentProcess(), base + addr, &raw, 4, &got) || got != 4) return false;
+  *out = _byteswap_ulong(raw);
+#else
+  *out = REX_LOAD_U32(addr);
+#endif
+  return true;
+}
+
+void LogBadAnim(uint32_t key, uint32_t obj, uint32_t data, uint32_t header) {
+  static std::mutex mx;
+  static int count = 0;
+  std::lock_guard lk(mx);
+  if (++count > 32) return;
+  TRACE("[Arreglos] animacion 0x" << std::hex << key << " con la cabecera invalida (objeto 0x" << obj << ", datos 0x"
+                                  << data << ", cabecera 0x" << header << std::dec
+                                  << "); se usa la duracion por defecto (antes cerraba el juego)");
+}
+}  // namespace
+
+// pak/perm_anims (animaciones del publico y de la banda) se carga al arrancar y no cambia nunca: la copia en memoria es
+// identica entre sesiones y despues de tocar. Aun asi, a veces aparece pisada al cambiar de escenario (visto 2026-12-02
+// con la zona del menu de World Tour; el que escribe no esta identificado) y el juego se cierra cuando alguien usa una
+// de las animaciones danadas (sub_8245DC90, sub_8243C280). Aqui se guarda una copia y, si cambia, se restaura y se apunta
+// donde y con que datos en re_wor_trace.log.
+#ifdef _WIN32
+class PermAnims {
+ public:
+  static PermAnims& Get() {
+    static PermAnims* p = new PermAnims;   // su hilo vive hasta el cierre del proceso
+    return *p;
+  }
+
+  // la primera animacion que se pide llega con el pak ya cargado o casi
+  void Start(uint8_t* base) {
+    if (started_.exchange(true)) return;
+    base_ = base;
+    std::thread([this] {
+      bool found = false;
+      for (int i = 0; i < 30 && !found; i++) {
+        Sleep(2000);
+        found = Find();
+      }
+      if (!found) {
+        TRACE("[Arreglos] perm_anims: no es el original; sin copia de seguridad");
+        return;
+      }
+      for (;;) {
+        Sleep(250);
+        if (!Check()) return;
+      }
+    }).detach();
+  }
+
+  // true = habia dano y se ha reparado
+  bool Repair() {
+    std::lock_guard lk(mx_);
+    if (copy_.empty()) return false;
+    uint8_t* mem = base_ + addr_;
+    bool fixed = false;
+    for (size_t o = 0; o < copy_.size(); o += kBlock) {
+      const size_t n = std::min(kBlock, copy_.size() - o);
+      if (!std::memcmp(mem + o, copy_.data() + o, n)) continue;
+      if (!fixed || o != last_ + kBlock) {
+        std::ostringstream d;
+        d << std::hex;
+        for (int i = 0; i < 32; i++) d << (mem[o + i] >> 4) << (mem[o + i] & 15);
+        TRACE("[Arreglos] perm_anims pisado en 0x" << std::hex << (addr_ + o) << std::dec << ": " << d.str()
+                                                   << "; se restaura");
+      }
+      last_ = o;
+      fixed = true;
+      std::memcpy(mem + o, copy_.data() + o, n);
+    }
+    return fixed;
+  }
+
+ private:
+  static constexpr uint32_t kSize = 9818112;
+  static constexpr size_t kBlock = 4096;
+  // cabecera de la primera entrada del pak original
+  static constexpr uint32_t kHead[6] = {0x745dcd45, 0x8000, 0x8f0, 0x23627fd7, 0xe584f5f7, 0xe584f5f7};
+
+  static bool IsHead(const uint8_t* p) {
+    for (int i = 0; i < 6; i++) {
+      uint32_t w;
+      std::memcpy(&w, p + i * 4, 4);
+      if (_byteswap_ulong(w) != kHead[i]) return false;
+    }
+    return true;
+  }
+
+  bool Find() {
+    std::vector<uint8_t> buf(1 << 20);
+    for (uint32_t a = 0xA0000000u; a < 0xC0000000u - kSize; a += 1u << 20) {
+      SIZE_T got = 0;
+      if (!ReadProcessMemory(GetCurrentProcess(), base_ + a, buf.data(), buf.size(), &got)) continue;
+      for (size_t o = 0; o + 4096 <= got; o += 4096) {
+        if (!IsHead(buf.data() + o)) continue;
+        std::vector<uint8_t> c(kSize);
+        if (!ReadProcessMemory(GetCurrentProcess(), base_ + a + o, c.data(), kSize, &got) || got != kSize) continue;
+        // dos lecturas iguales: si aun se esta cargando, en otra vuelta
+        Sleep(500);
+        if (std::memcmp(base_ + a + o, c.data(), kSize)) return false;
+        std::lock_guard lk(mx_);
+        addr_ = a + uint32_t(o);
+        copy_ = std::move(c);
+        TRACE("[Arreglos] perm_anims en 0x" << std::hex << addr_ << std::dec << ": copia de seguridad hecha");
+        return true;
+      }
+    }
+    return false;
+  }
+
+  bool Check() {
+    uint8_t head[24];
+    SIZE_T got = 0;
+    if (!ReadProcessMemory(GetCurrentProcess(), base_ + addr_, head, sizeof head, &got) || !IsHead(head)) {
+      std::lock_guard lk(mx_);
+      copy_.clear();   // ya no esta cargado ahi: no tocar
+      TRACE("[Arreglos] perm_anims ya no esta en su sitio; se deja de vigilar");
+      return false;
+    }
+    Repair();
+    return true;
+  }
+
+  std::atomic<bool> started_{false};
+  uint8_t* base_ = nullptr;
+  uint32_t addr_ = 0;
+  size_t last_ = 0;
+  std::vector<uint8_t> copy_;
+  std::mutex mx_;
+};
+#endif
+
+extern "C" void sub_82449B60(PPCContext& __restrict ctx, uint8_t* base);
+extern "C" void sub_8242AA58(PPCContext& __restrict ctx, uint8_t* base);
+extern "C" REX_FUNC(sub_8245DC90) {
+  const uint64_t lr = ctx.lr, r31 = ctx.r31.u64, r1 = ctx.r1.u64;
+  const uint32_t key = ctx.r4.u32;
+#ifdef _WIN32
+  PermAnims::Get().Start(base);
+#endif
+  ctx.r1.u32 = ctx.r1.u32 - 128;
+  const uint32_t sp = ctx.r1.u32;
+  REX_STORE_U32(sp, static_cast<uint32_t>(r1));
+  const uint32_t mgr = REX_LOAD_U32(0x829B0000u - 31216u);
+  const uint32_t heap = REX_LOAD_U32(REX_LOAD_U32(ctx.r3.u32 + 12) + 76);
+  const uint32_t depth = REX_LOAD_U32(mgr + 24) + 1;
+  REX_STORE_U32(mgr + 24, depth);
+  REX_STORE_U32(mgr + (depth + 7) * 4, heap);
+
+  ctx.r3.u64 = sp + 80;
+  ctx.r5.u64 = 0;
+  ctx.r6.u64 = 1;
+  sub_82449B60(ctx, base);
+
+  uint32_t bits = REX_LOAD_U32(0x82000000u + 2680u);   // duracion cuando no existe
+  const uint32_t obj = REX_LOAD_U32(sp + 80);
+  if (obj) {
+    uint32_t vtable = 0, getter = 0, data = 0, header = 0, value = 0;
+    bool ok = ReadGuest32(base, obj, &vtable) && ReadGuest32(base, vtable + 4, &getter) &&
+              getter >= 0x82000000u && getter < 0x83000000u;
+    if (ok) {
+      ctx.r3.u64 = obj;
+      ctx.ctr.u64 = getter;
+      REX_CALL_INDIRECT_FUNC(ctx.ctr.u32);
+      data = ctx.r3.u32;
+      ok = ReadGuest32(base, data + 4, &header) && ReadGuest32(base, header + 8, &value);
+    }
+#ifdef _WIN32
+    if (!ok && data && PermAnims::Get().Repair())
+      ok = ReadGuest32(base, data + 4, &header) && ReadGuest32(base, header + 8, &value);
+#endif
+    if (ok) bits = value;
+    else LogBadAnim(key, obj, data, header);
+  }
+  REX_STORE_U32(mgr + 24, REX_LOAD_U32(mgr + 24) - 1);
+  if (obj) {
+    ctx.r3.u64 = obj;
+    ctx.r4.u64 = sp + 80;
+    sub_8242AA58(ctx, base);
+  }
+  PPCRegister temp{};
+  temp.u32 = bits;
+  ctx.fpscr.disableFlushMode();
+  ctx.f1.f64 = double(temp.f32);
+  ctx.r1.u64 = r1;
+  ctx.r31.u64 = r31;
+  ctx.lr = lr;
 }

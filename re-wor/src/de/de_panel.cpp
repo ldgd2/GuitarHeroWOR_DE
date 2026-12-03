@@ -1314,9 +1314,9 @@ void DePanelDialog::DrawGraphicsTab() {
       changed = true;
     }
     RestartTag(g.backend != b.backend);
-    Hint("Direct3D 11 es el motor nativo completo y optimizado (Fase 4). Direct3D 12 y Vulkan estan en desarrollo.");
+    Hint("Direct3D 12, Vulkan o Direct3D 11.");
 
-    const char* pipelines[] = {"Nativo Completo (Fase 4: 100% Nativo PC)", "Hibrido (Fase 3: Escenario 3D)", "Emulador Xenos (Clasico)"};
+    const char* pipelines[] = {"Nativo", "Hibrido", "Emulador"};
     int pidx = g.pipeline_mode == "hybrid" ? 1 : g.pipeline_mode == "emulated" ? 2 : 0;
     Row("Pipeline de Render");
     if (ImGui::Combo("##pipelinemode", &pidx, pipelines, 3)) {
@@ -1324,7 +1324,6 @@ void DePanelDialog::DrawGraphicsTab() {
       changed = true;
     }
     RestartTag(g.pipeline_mode != b.pipeline_mode);
-    Hint("El modo Nativo Completo (Fase 4) elimina la emulacion de EDRAM y traslada el 100% del render a la GPU.");
   }
 
   // ---------------------------------------------------------------- Pantalla

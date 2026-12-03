@@ -1,1501 +1,1992 @@
 // =============================================================================
-// Modo Batalla / PvP Guitar Battle Mode para Warriors of Rock (re-wor)
+// Modo batalla de Guitar Hero III para Warriors of Rock (re-wor)
 //
-// Reglas y mecanicas:
-//  - Seleccionable directamente en Modo Competitivo ("MODO BATALLA").
-//  - Funciona con 1 jugador contra la CPU (VS CPU) o con 2 jugadores locales.
-//  - Deteccion automatica de puerto / ranura del jugador (puerto 1, 2, 3 o 4).
-//  - 4 niveles de dificultad para la CPU: Facil, Medio, Dificil y Experto.
-//  - La CPU toca notas, gana ataques de Star Power y los dispara contra el jugador.
-//  - Barra visual de Rock Meter para la CPU con estados de alerta y vida en tiempo real.
-//  - Al completar frases de Star Power se consiguen ataques (Relampago, Dificultad,
-//    Zurdos, Cuerda Rota, Whammy, Robo de Poder, Sobrecarga).
-//  - Inventario visual de hasta 3 ataques por jugador en pantalla (HUD).
-//  - Se lanzan al activar Star Power (tilt de guitarra o boton Star Power).
-//  - Victoria por K.O. cuando el Rock Meter de un contendiente cae a cero.
-//  - Muerte Subita (Death Drain) si ambos jugadores terminan la cancion con vida.
+// Es la batalla de GH3 (scripts/guitar/guitar_battle.qb, guitar_boss.qb, guitar_tweaks.qb y
+// guitar_hud_2d_battle.qb del disco) llevada al motor de WoR:
+//  - Vida de batalla de 0 a 2 (empieza en 1) que sube y baja nota a nota con los valores de GH3
+//    (health_change_good/bad_battle_<dificultad>). Quien llega a 0 pierde.
+//  - Las frases de Star Power dan cartas de ataque (maximo 3, se apilan: se lanza la ultima).
+//    Se lanzan con el Star Power (inclinar la guitarra o el boton).
+//  - Los 8 ataques de GH3 con su peso, su duracion y el extra por dificultad de la victima
+//    (facil +0, medio +1,5 s, dificil +3 s, experto +4,5 s).
+//  - Muerte subita al final de la cancion: todas las cartas pasan a ser Drenaje mortal.
+//  - Solo: contra la CPU con la IA de los jefes de GH3 (tablas de Slash por dificultad).
+//  - HUD de GH3: medidor de rock con aguja, cartas con sus iconos, aviso de muerte subita.
+//    Las imagenes salen de la copia de GH3 del usuario (tools/gh3/importar_batalla.py ->
+//    pak/re_gh3_batalla.pak); sin ellas el modo funciona igual, sin dibujos.
+//  - Cuerda rota y Whammy bloquean trastes de verdad: re-wor/src/de/battle_input.cpp quita del mando
+//    lo que diga re_battle_mask_pN y devuelve el mando sin mascara para contar las reparaciones.
 // =============================================================================
 
-// DESACTIVADO 2026-11-24: con estos envoltorios el juego se cerraba al elegir rockero y en la demo
-// (AV en sub_823990F0, target = GH_Rocker_Axel + 4). Para reactivar el modo batalla, quitar el "//":
-// hook update_game_rule_box is_game_rule_playable game_rules_choose_rule_set GuitarEvent_StarSequenceBonus star_power_activate competitive_main_enter competitive_main_exit band_lobby_check_continue_private_competitive band_lobby_satisfy_min_players band_lobby_continue_vs band_lobby_start_public_matchmaking songlist_continue ui_create_play_song_spawned competitive_song_started
-// (y renombrar de vuelta los scripts re_off_<nombre> a <nombre>)
-
-// --- Variables globales de estado e inventario ---
 int re_battle_active = 0
+int re_battle_over = 0
 int re_battle_vs_cpu = 1
 int re_battle_sudden_death = 0
-int re_battle_rand_seed = 1234567
+int re_battle_pak = 0
 int re_dbg_mark = 0
 
-// Ranuras activas de contendientes (auto-detectadas)
 int re_battle_human_player = 1
 int re_battle_cpu_player = 2
-
-// Dificultad de la CPU: 0 = Facil, 1 = Medio, 2 = Dificil, 3 = Experto
+// dificultad de la CPU: 0 facil, 1 medio, 2 dificil, 3 experto
 int re_battle_cpu_diff = 3
+int re_battle_cpu_next_fire = 0
+int re_battle_cpu_recent_miss = 0
+int re_battle_cpu_next_card = 0
 
-// Estado y vida de la CPU (0..100)
-int re_battle_cpu_health = 60
-int re_battle_cpu_progress = 0
-int re_battle_cpu_attack_delay = 0
-int re_battle_cpu_stun_ticks = 0
-int re_battle_cpu_broken_fret = -1
-int re_battle_cpu_whammy_ticks = 0
+float re_battle_health_p1 = 1.0
+float re_battle_health_p2 = 1.0
 
-// Inventario jugador 1 (0 = vacio, 1..7 = tipo de poder)
+// cartas: pila de hasta 3 por jugador (slot0 abajo); 0 = vacio
 int re_battle_p1_slot0 = 0
 int re_battle_p1_slot1 = 0
 int re_battle_p1_slot2 = 0
-
-// Inventario jugador 2
+int re_battle_p1_count = 0
 int re_battle_p2_slot0 = 0
 int re_battle_p2_slot1 = 0
 int re_battle_p2_slot2 = 0
+int re_battle_p2_count = 0
+int re_battle_p1_last = 0
+int re_battle_p2_last = 0
 
-// Estados activos en victimas humanas
-int re_battle_p1_lefty = 0
-int re_battle_p2_lefty = 0
-int re_battle_p1_diff = 0
-int re_battle_p2_diff = 0
+// estado de los ataques recibidos
+int re_battle_p1_until = 0
+int re_battle_p2_until = 0
+int re_battle_p1_double_until = 0
+int re_battle_p2_double_until = 0
 int re_battle_p1_broken = -1
 int re_battle_p2_broken = -1
+int re_battle_p1_broken_left = 0
+int re_battle_p2_broken_left = 0
+int re_battle_p1_whammy_left = 0
+int re_battle_p2_whammy_left = 0
+int re_battle_p1_lefty = 0
+int re_battle_p2_lefty = 0
+int re_battle_p1_lefty_orig = 0
+int re_battle_p2_lefty_orig = 0
+int re_battle_p1_diffup = 0
+int re_battle_p2_diffup = 0
+name re_battle_p1_diff_orig = expert
+name re_battle_p2_diff_orig = expert
+float re_battle_p1_death_speed = 0.0
+float re_battle_p2_death_speed = 0.0
+
+// enlace con battle_input.cpp
+int re_battle_ctrl_p1 = -1
+int re_battle_ctrl_p2 = -1
+int re_battle_mask_p1 = 0
+int re_battle_mask_p2 = 0
+int re_battle_frets_p1 = 0
+int re_battle_frets_p2 = 0
+int re_battle_whammy_p1 = 0
+int re_battle_whammy_p2 = 0
+int re_battle_star_p1 = 0
+int re_battle_star_p2 = 0
+// 1 = la CPU es el jugador 2 de verdad (bot con su autopista y su personaje en el escenario)
+int re_battle_cpu_bot = 0
 
 // -----------------------------------------------------------------------------
-// Utilidades de Autopista y Alertas de Batalla
+// Datos de GH3
 // -----------------------------------------------------------------------------
-script re_battle_create_on_highway_text player = 1 text = ""
-    FormatText checksumname = msg_id "re_battle_hw_msg_p%d" d = <player>
-    if ScreenElementExists id = <msg_id>
-        DestroyScreenElement id = <msg_id>
-    endif
-
-    FormatText checksumname = cont "highway_containerp%d" d = <player>
-    if ScreenElementExists id = <cont>
-        parent_elem = <cont>
-        pos_val = (0.0, 180.0)
-    else
-        parent_elem = root_window
-        if (<player> = 1)
-            pos_val = (250.0, 380.0)
-        else
-            pos_val = (1030.0, 380.0)
-        endif
-    endif
-
-    CreateScreenElement {
-        type = TextElement
-        parent = <parent_elem>
-        id = <msg_id>
-        font = fontgrid_title_a1
-        text = <text>
-        scale = 0.55
-        pos = <pos_val>
-        just = [ center center ]
-        rgba = [ 255 240 60 255 ]
-        z_priority = 300
-    }
-
-    SpawnScriptNow re_battle_fade_highway_text params = { id = <msg_id> }
-endscript
-
-script re_battle_fade_highway_text id = none
-    Wait 150 gameframes
-    if ScreenElementExists id = <id>
-        DestroyScreenElement id = <id>
-    endif
-endscript
-
-script re_battle_lightning_strike player = 1
-    SpawnScriptNow re_battle_lightning_shake params = { player = <player> }
-endscript
-
-script re_battle_adjust_difficulty player = 1 dir = up
-endscript
-
-script re_battle_eliminate_player player = 1
-    FormatText checksumname = fail_id "song_failedp%d" d = <player>
-    if not ScreenElementExists id = <fail_id>
-        CreateScreenElement {
-            type = ContainerElement
-            parent = root_window
-            id = <fail_id>
-        }
-    endif
-endscript
-
-// -----------------------------------------------------------------------------
-// Generador pseudo-aleatorio para seleccionar ataques (1..7)
-// 1 = Relampago
-// 2 = Subir Dificultad
-// 3 = Modo Zurdos
-// 4 = Cuerda Rota
-// 5 = Whammy
-// 6 = Robo de Poder
-// 7 = Sobrecarga de Amplificador
-// -----------------------------------------------------------------------------
-script re_battle_get_random_powerup
-    Change re_battle_rand_seed = (($re_battle_rand_seed * 1103515245 + 12345) / 65536)
-    temp = ($re_battle_rand_seed - (($re_battle_rand_seed / 7) * 7)) + 1
-    if (<temp> < 1)
-        temp = 1
-    endif
-    if (<temp> > 7)
-        temp = 7
-    endif
-    return powerup = <temp>
-endscript
-
-// -----------------------------------------------------------------------------
-// Nombre y etiqueta de la dificultad activa de la CPU
-// -----------------------------------------------------------------------------
-script re_battle_get_cpu_diff_info
-    diff = ($re_battle_cpu_diff)
-    switch <diff>
-        case 0
-            FormatText textname = diff_name "FACIL"
-            FormatText textname = diff_tag "CPU - FACIL"
-        case 1
-            FormatText textname = diff_name "MEDIO"
-            FormatText textname = diff_tag "CPU - MEDIO"
-        case 2
-            FormatText textname = diff_name "DIFICIL"
-            FormatText textname = diff_tag "CPU - DIFICIL"
-        default
-            FormatText textname = diff_name "EXPERTO"
-            FormatText textname = diff_tag "CPU - EXPERTO"
-    endswitch
-    return diff_name = <diff_name> diff_tag = <diff_tag>
-endscript
-
-// -----------------------------------------------------------------------------
-// Ciclar dificultad de la CPU (Facil -> Medio -> Dificil -> Experto)
-// -----------------------------------------------------------------------------
-script re_battle_cycle_cpu_diff
-    cur = ($re_battle_cpu_diff + 1)
-    if (<cur> > 3)
-        cur = 0
-    endif
-    Change re_battle_cpu_diff = <cur>
-    re_battle_get_cpu_diff_info
-    FormatText textname = msg "DIFICULTAD CPU: %s" s = <diff_name>
-    re_battle_create_on_highway_text player = ($re_battle_human_player) text = <msg>
-endscript
-
-// -----------------------------------------------------------------------------
-// Informacion de cada ataque (texto y color RGB para el HUD)
-// -----------------------------------------------------------------------------
-script re_battle_get_powerup_info powerup = 1
+// 1 Sobrecarga (Lightning), 2 Subir dificultad, 3 Notas dobles, 4 Robar poder, 5 Zurdo,
+// 6 Cuerda rota, 7 Whammy, 8 Drenaje mortal
+script re_battle_powerup_info powerup = 1
     switch <powerup>
         case 1
-            FormatText textname = name "RELAMPAGO"
-            FormatText textname = short_tag "RAYO"
-            color = [ 255 235 40 255 ]
+            return name = "SOBRECARGA DE AMPLI" card = icon_attack_blast drain = 7500 bolt = 0
         case 2
-            FormatText textname = name "SUBIR DIFICULTAD"
-            FormatText textname = short_tag "DIFICIL"
-            color = [ 255 60 40 255 ]
+            return name = "SUBIR DIFICULTAD" card = icon_attack_difficulty drain = 5000 bolt = 1
         case 3
-            FormatText textname = name "MODO ZURDOS"
-            FormatText textname = short_tag "ZURDO"
-            color = [ 40 220 255 255 ]
+            return name = "NOTAS DOBLES" card = icon_attack_addnote drain = 5000 bolt = 1
         case 4
-            FormatText textname = name "CUERDA ROTA"
-            FormatText textname = short_tag "CUERDA"
-            color = [ 255 50 180 255 ]
+            return name = "ROBAR PODER" card = icon_attack_drain drain = 5000 bolt = 0
         case 5
-            FormatText textname = name "WHAMMY"
-            FormatText textname = short_tag "WHAMMY"
-            color = [ 255 140 20 255 ]
+            return name = "ZURDO" card = icon_attack_leftyrighty drain = 5000 bolt = 1
         case 6
-            FormatText textname = name "ROBO DE PODER"
-            FormatText textname = short_tag "ROBO"
-            color = [ 180 60 255 255 ]
+            return name = "CUERDA ROTA" card = icon_attack_string drain = 5000 bolt = 1
         case 7
-            FormatText textname = name "SOBRECARGA AMP"
-            FormatText textname = short_tag "AMPLI"
-            color = [ 50 255 80 255 ]
+            return name = "WHAMMY" card = icon_attack_whammy drain = 5000 bolt = 1
         default
-            FormatText textname = name "VACIO"
-            FormatText textname = short_tag "-"
-            color = [ 100 100 110 140 ]
+            return name = "DRENAJE MORTAL" card = icon_attack_deth drain = 10000 bolt = 0
     endswitch
-    return name = <name> short_tag = <short_tag> color = <color>
 endscript
 
-// -----------------------------------------------------------------------------
-// Anadir ataque al inventario del contendiente (hasta 3 slots)
-// -----------------------------------------------------------------------------
-script re_battle_award_powerup player = 1
-    re_battle_get_random_powerup
-    new_pow = <powerup>
-    added = 0
-
-    if (<player> = 1)
-        if ($re_battle_p1_slot0 = 0)
-            Change re_battle_p1_slot0 = <new_pow>
-            added = 1
-        elseif ($re_battle_p1_slot1 = 0)
-            Change re_battle_p1_slot1 = <new_pow>
-            added = 1
-        elseif ($re_battle_p1_slot2 = 0)
-            Change re_battle_p1_slot2 = <new_pow>
-            added = 1
-        endif
-    else
-        if ($re_battle_p2_slot0 = 0)
-            Change re_battle_p2_slot0 = <new_pow>
-            added = 1
-        elseif ($re_battle_p2_slot1 = 0)
-            Change re_battle_p2_slot1 = <new_pow>
-            added = 1
-        elseif ($re_battle_p2_slot2 = 0)
-            Change re_battle_p2_slot2 = <new_pow>
-            added = 1
-        endif
+// peso de cada ataque (weight / weight_losing de GH3; weight_low = 0)
+script re_battle_powerup_weight powerup = 1 losing = 0
+    if (<powerup> = 8)
+        return w = 0
     endif
-
-    if (<added> = 1)
-        re_battle_get_powerup_info powerup = <new_pow>
-        if (<player> = ($re_battle_cpu_player))
-            FormatText textname = msg "CPU OBTUVO: %s!" s = <short_tag>
-            re_battle_create_on_highway_text player = ($re_battle_human_player) text = <msg>
-        else
-            FormatText textname = msg "ATAQUE: %s!" s = <name>
-            re_battle_create_on_highway_text player = <player> text = <msg>
+    if (<losing> = 1)
+        if (<powerup> = 4 or <powerup> = 5 or <powerup> = 7)
+            return w = 10
         endif
-        re_battle_update_hud player = <player>
+        return w = 0
     endif
+    return w = 10
 endscript
 
-// -----------------------------------------------------------------------------
-// Lanzar ataque desde la ranura 0 al activar Star Power (tilt / boton)
-// -----------------------------------------------------------------------------
-script re_battle_trigger_powerup player = 1
-    pow = 0
-    victim = 1
-
-    if (<player> = 1)
-        pow = ($re_battle_p1_slot0)
-        if (<pow> = 0)
-            return
-        endif
-        Change re_battle_p1_slot0 = ($re_battle_p1_slot1)
-        Change re_battle_p1_slot1 = ($re_battle_p1_slot2)
-        Change re_battle_p1_slot2 = 0
-        victim = 2
-    else
-        pow = ($re_battle_p2_slot0)
-        if (<pow> = 0)
-            return
-        endif
-        Change re_battle_p2_slot0 = ($re_battle_p2_slot1)
-        Change re_battle_p2_slot1 = ($re_battle_p2_slot2)
-        Change re_battle_p2_slot2 = 0
-        victim = 1
-    endif
-
-    re_battle_update_hud player = <player>
-    re_battle_execute_attack attacker = <player> victim = <victim> powerup = <pow>
-endscript
-
-// -----------------------------------------------------------------------------
-// Ejecutar el ataque sobre el rival (Humano o CPU)
-// -----------------------------------------------------------------------------
-script re_battle_execute_attack attacker = 1 victim = 2 powerup = 1
-    re_battle_get_powerup_info powerup = <powerup>
-
-    // Si la victima es la CPU:
+// 0 facil (y principiante), 1 medio, 2 dificil, 3 experto
+script re_battle_diff_index player = 1
     if ($re_battle_vs_cpu = 1)
-        if (<victim> = ($re_battle_cpu_player))
-            re_battle_attack_cpu powerup = <powerup> attacker = <attacker>
-            return
+        if (<player> = $re_battle_cpu_player)
+            return idx = ($re_battle_cpu_diff)
         endif
     endif
-
-    // Si la victima es un jugador humano:
-    if (<attacker> = ($re_battle_cpu_player))
-        FormatText textname = atk_msg "CPU LANZA: %s!" s = <name>
-        re_battle_create_on_highway_text player = <victim> text = <atk_msg>
-    else
-        FormatText textname = atk_msg "ATAQUE: %s!" s = <name>
-        re_battle_create_on_highway_text player = <attacker> text = <atk_msg>
-    endif
-
-    switch <powerup>
-        case 1
-            // 1. Relampago
-            FormatText textname = vic_msg "RELAMPAGO ENEMIGO!"
-            re_battle_create_on_highway_text player = <victim> text = <vic_msg>
-            re_battle_lightning_strike player = <victim>
-            SpawnScriptNow re_battle_lightning_shake params = { player = <victim> }
-        case 2
-            // 2. Subir dificultad
-            FormatText textname = vic_msg "DIFICULTAD AUMENTADA!"
-            re_battle_create_on_highway_text player = <victim> text = <vic_msg>
-            re_battle_adjust_difficulty player = <victim> dir = up
-            SpawnScriptNow re_battle_diff_timer params = { player = <victim> }
-        case 3
-            // 3. Modo Zurdos
-            FormatText textname = vic_msg "MASTIL INVERTIDO (ZURDOS)!"
-            re_battle_create_on_highway_text player = <victim> text = <vic_msg>
-            SpawnScriptNow re_battle_lefty_timer params = { player = <victim> }
-        case 4
-            // 4. Cuerda Rota
-            re_battle_broken_string_get_fret
-            FormatText textname = vic_msg "CUERDA ROTA (%s)! PULSA EL BOTON!" s = <fret_name>
-            re_battle_create_on_highway_text player = <victim> text = <vic_msg>
-            SpawnScriptNow re_battle_broken_string_timer params = { player = <victim> fret = <fret_num> }
-        case 5
-            // 5. Whammy
-            FormatText textname = vic_msg "WHAMMY ATASCADO! MUEVE LA PALANCA!"
-            re_battle_create_on_highway_text player = <victim> text = <vic_msg>
-            SpawnScriptNow re_battle_whammy_timer params = { player = <victim> }
-        case 6
-            // 6. Robo de Poder
-            stolen = 0
-            if (<victim> = 1)
-                stolen = ($re_battle_p1_slot0)
-                Change re_battle_p1_slot0 = ($re_battle_p1_slot1)
-                Change re_battle_p1_slot1 = ($re_battle_p1_slot2)
-                Change re_battle_p1_slot2 = 0
-            else
-                stolen = ($re_battle_p2_slot0)
-                Change re_battle_p2_slot0 = ($re_battle_p2_slot1)
-                Change re_battle_p2_slot1 = ($re_battle_p2_slot2)
-                Change re_battle_p2_slot2 = 0
-            endif
-            re_battle_update_hud player = <victim>
-
-            if (<stolen> > 0)
-                re_battle_get_powerup_info powerup = <stolen>
-                FormatText textname = vic_msg "TE HAN ROBADO: %s!" s = <name>
-                re_battle_create_on_highway_text player = <victim> text = <vic_msg>
-                FormatText textname = atk_msg "ROBASTE: %s!" s = <name>
-                re_battle_create_on_highway_text player = <attacker> text = <atk_msg>
-                if (<attacker> = 1)
-                    if ($re_battle_p1_slot0 = 0)
-                        Change re_battle_p1_slot0 = <stolen>
-                    elseif ($re_battle_p1_slot1 = 0)
-                        Change re_battle_p1_slot1 = <stolen>
-                    elseif ($re_battle_p1_slot2 = 0)
-                        Change re_battle_p1_slot2 = <stolen>
-                    endif
-                else
-                    if ($re_battle_p2_slot0 = 0)
-                        Change re_battle_p2_slot0 = <stolen>
-                    elseif ($re_battle_p2_slot1 = 0)
-                        Change re_battle_p2_slot1 = <stolen>
-                    elseif ($re_battle_p2_slot2 = 0)
-                        Change re_battle_p2_slot2 = <stolen>
-                    endif
-                endif
-                re_battle_update_hud player = <attacker>
-            else
-                FormatText textname = atk_msg "EL RIVAL NO TENIA PODERES!"
-                re_battle_create_on_highway_text player = <attacker> text = <atk_msg>
-            endif
-        case 7
-            // 7. Sobrecarga de Amplificador
-            FormatText textname = vic_msg "SOBRECARGA DE AMPLIFICADOR!"
-            re_battle_create_on_highway_text player = <victim> text = <vic_msg>
-            SpawnScriptNow re_battle_overload_timer params = { player = <victim> }
-    endswitch
-endscript
-
-// -----------------------------------------------------------------------------
-// Efecto de los ataques del jugador sobre la CPU
-// -----------------------------------------------------------------------------
-script re_battle_attack_cpu powerup = 1 attacker = 1
-    re_battle_get_powerup_info powerup = <powerup>
-    FormatText textname = atk_msg "LANZASTE: %s A LA CPU!" s = <name>
-    re_battle_create_on_highway_text player = <attacker> text = <atk_msg>
-
-    switch <powerup>
-        case 1
-            // 1. Relampago: aturde a la CPU, pierde 12 de salud y falla notas durante 4 seg
-            Change re_battle_cpu_stun_ticks = 8
-            Change re_battle_cpu_health = ($re_battle_cpu_health - 12)
-            FormatText textname = msg "CPU ATURDIDA POR EL RELAMPAGO!"
-            re_battle_create_on_highway_text player = <attacker> text = <msg>
-        case 2
-            // 2. Subir Dificultad: la CPU sufre fallo masivo de notas durante 7.5 seg
-            Change re_battle_cpu_stun_ticks = 15
-            Change re_battle_cpu_health = ($re_battle_cpu_health - 8)
-            FormatText textname = msg "CPU ABRUMADA POR LA DIFICULTAD!"
-            re_battle_create_on_highway_text player = <attacker> text = <msg>
-        case 3
-            // 3. Modo Zurdos: despista a la CPU durante 6.5 seg
-            Change re_battle_cpu_stun_ticks = 13
-            Change re_battle_cpu_health = ($re_battle_cpu_health - 6)
-            FormatText textname = msg "CPU DESPISTADA POR MODO ZURDOS!"
-            re_battle_create_on_highway_text player = <attacker> text = <msg>
-        case 4
-            // 4. Cuerda Rota: rompe una cuerda de la CPU; no toca esa cuerda hasta repararla
-            re_battle_broken_string_get_fret
-            Change re_battle_cpu_broken_fret = <fret_num>
-            FormatText textname = msg "CUERDA ROTA (%s) EN LA CPU!" s = <fret_name>
-            re_battle_create_on_highway_text player = <attacker> text = <msg>
-            SpawnScriptNow re_battle_cpu_repair_string
-        case 5
-            // 5. Whammy: traba la palanca de la CPU durante 5 seg
-            Change re_battle_cpu_whammy_ticks = 10
-            FormatText textname = msg "WHAMMY DE LA CPU ATASCADO!"
-            re_battle_create_on_highway_text player = <attacker> text = <msg>
-        case 6
-            // 6. Robo de Poder: quita el poder que tenga la CPU en su ranura 0
-            stolen = 0
-            cpu_p = ($re_battle_cpu_player)
-            if (<cpu_p> = 1)
-                stolen = ($re_battle_p1_slot0)
-                Change re_battle_p1_slot0 = ($re_battle_p1_slot1)
-                Change re_battle_p1_slot1 = ($re_battle_p1_slot2)
-                Change re_battle_p1_slot2 = 0
-            else
-                stolen = ($re_battle_p2_slot0)
-                Change re_battle_p2_slot0 = ($re_battle_p2_slot1)
-                Change re_battle_p2_slot1 = ($re_battle_p2_slot2)
-                Change re_battle_p2_slot2 = 0
-            endif
-            re_battle_update_hud player = <cpu_p>
-
-            if (<stolen> > 0)
-                re_battle_get_powerup_info powerup = <stolen>
-                FormatText textname = msg "LE ROBASTE %s A LA CPU!" s = <name>
-                re_battle_create_on_highway_text player = <attacker> text = <msg>
-                if (<attacker> = 1)
-                    if ($re_battle_p1_slot0 = 0)
-                        Change re_battle_p1_slot0 = <stolen>
-                    elseif ($re_battle_p1_slot1 = 0)
-                        Change re_battle_p1_slot1 = <stolen>
-                    elseif ($re_battle_p1_slot2 = 0)
-                        Change re_battle_p1_slot2 = <stolen>
-                    endif
-                else
-                    if ($re_battle_p2_slot0 = 0)
-                        Change re_battle_p2_slot0 = <stolen>
-                    elseif ($re_battle_p2_slot1 = 0)
-                        Change re_battle_p2_slot1 = <stolen>
-                    elseif ($re_battle_p2_slot2 = 0)
-                        Change re_battle_p2_slot2 = <stolen>
-                    endif
-                endif
-                re_battle_update_hud player = <attacker>
-            else
-                FormatText textname = msg "LA CPU NO TENIA PODERES!"
-                re_battle_create_on_highway_text player = <attacker> text = <msg>
-            endif
-        case 7
-            // 7. Sobrecarga de Amplificador: golpe fuerte de 15 de dano y aturdimiento
-            Change re_battle_cpu_stun_ticks = 10
-            Change re_battle_cpu_health = ($re_battle_cpu_health - 15)
-            FormatText textname = msg "SOBRECARGA EXPLOTA EN LA CPU!"
-            re_battle_create_on_highway_text player = <attacker> text = <msg>
-    endswitch
-
-    if ($re_battle_cpu_health < 0)
-        Change re_battle_cpu_health = 0
-    endif
-    re_battle_update_cpu_hud
-endscript
-
-// -----------------------------------------------------------------------------
-// Temporizador de reparacion de cuerda en la CPU
-// -----------------------------------------------------------------------------
-script re_battle_cpu_repair_string
-    setscriptcannotpause
-    // Tiempo de reparacion segun dificultad
-    diff = ($re_battle_cpu_diff)
-    switch <diff>
-        case 0
-            Wait 360 gameframes
-        case 1
-            Wait 270 gameframes
-        case 2
-            Wait 180 gameframes
+    GetPlayerInfo <player> difficulty
+    switch <difficulty>
+        case medium
+            return idx = 1
+        case hard
+            return idx = 2
+        case expert
+            return idx = 3
         default
-            Wait 120 gameframes
+            return idx = 0
     endswitch
-    Change re_battle_cpu_broken_fret = -1
-    if ($re_battle_active = 1)
-        FormatText textname = msg "CPU REPARO SU CUERDA!"
-        re_battle_create_on_highway_text player = ($re_battle_human_player) text = <msg>
+endscript
+
+// health_change_good_battle_* / health_change_bad_battle_* de guitar_tweaks
+script re_battle_note_delta player = 1 good = 1
+    re_battle_diff_index player = <player>
+    if (<good> = 1)
+        switch <idx>
+            case 0
+                return delta = 0.029
+            case 1
+                return delta = 0.0145
+            case 2
+                return delta = 0.0135
+            default
+                return delta = 0.012
+        endswitch
     endif
+    switch <idx>
+        case 0
+            return delta = -0.053
+        case 1
+            return delta = -0.0267
+        case 2
+            return delta = -0.0374
+        default
+            return delta = -0.048
+    endswitch
+endscript
+
+// battle_<dificultad>_drain_offset
+script re_battle_drain_offset player = 1
+    re_battle_diff_index player = <player>
+    switch <idx>
+        case 1
+            return offset = 1500
+        case 2
+            return offset = 3000
+        case 3
+            return offset = 4500
+        default
+            return offset = 0
+    endswitch
+endscript
+
+// IA de jefe de GH3 (Slash, guitar_boss.qb)
+script re_battle_boss_values
+    switch ($re_battle_cpu_diff)
+        case 0
+            return missed = 45 broken_missed = 24 whammy_speed = 1.15 string_speed = 11.5 repair_string = 6 repair_whammy = 3 fire_delay = 9.0
+        case 1
+            return missed = 42 broken_missed = 17 whammy_speed = 0.9 string_speed = 0.85 repair_string = 8 repair_whammy = 4 fire_delay = 6.0
+        case 2
+            return missed = 35 broken_missed = 14 whammy_speed = 0.5 string_speed = 0.65 repair_string = 10 repair_whammy = 5 fire_delay = 4.0
+        default
+            return missed = 30 broken_missed = 11 whammy_speed = 0.35 string_speed = 0.4 repair_string = 12 repair_whammy = 6 fire_delay = 2.5
+    endswitch
+endscript
+
+// easy_repair..expert_repair de BrokenString (6/8/10/12) y WhammyAttack (3/4/5/6)
+script re_battle_repair_count player = 1 whammy = 0
+    re_battle_diff_index player = <player>
+    if (<whammy> = 1)
+        return count = (<idx> + 3)
+    endif
+    return count = ((<idx> * 2) + 6)
+endscript
+
+script re_battle_now
+    GetSongTimeMs
+    CastToInteger time
+    return now = <time>
+endscript
+
+script re_battle_other player = 1
+    if (<player> = 1)
+        return other = 2
+    endif
+    return other = 1
+endscript
+
+script re_battle_is_cpu player = 1
+    if ($re_battle_vs_cpu = 1)
+        if (<player> = $re_battle_cpu_player)
+            return cpu = 1 visual = ($re_battle_cpu_bot)
+        endif
+    endif
+    return cpu = 0 visual = 1
 endscript
 
 // -----------------------------------------------------------------------------
-// Sacudida de Relampago
+// Vida de batalla
 // -----------------------------------------------------------------------------
-script re_battle_lightning_shake player = 1
-    FormatText checksumname = cont "highway_containerp%d" d = <player>
-    if not ScreenElementExists id = <cont>
+script re_battle_get_health player = 1
+    if (<player> = 1)
+        return health = ($re_battle_health_p1)
+    endif
+    return health = ($re_battle_health_p2)
+endscript
+
+script re_battle_add_health player = 1 delta = 0.0
+    if ($re_battle_active = 0 or $re_battle_over = 1)
         return
     endif
-    begin
-        <cont> :SE_SetProps pos = (20, 0)
-        Wait 2 gameframes
-        <cont> :SE_SetProps pos = (-20, 0)
-        Wait 2 gameframes
-    repeat 12
-    if ScreenElementExists id = <cont>
-        <cont> :SE_SetProps pos = (0, 0)
+    re_battle_get_health player = <player>
+    h = (<health> + <delta>)
+    if (<h> > 2.0)
+        h = 2.0
     endif
-endscript
-
-// -----------------------------------------------------------------------------
-// Temporizador de Dificultad Aumentada
-// -----------------------------------------------------------------------------
-script re_battle_diff_timer player = 1
-    setscriptcannotpause
-    if (<player> = 1)
-        Change re_battle_p1_diff = 1
-    else
-        Change re_battle_p2_diff = 1
-    endif
-    Wait 450 gameframes
-    if ($re_battle_active = 1)
-        re_battle_adjust_difficulty player = <player> dir = down
+    if (<h> < 0.0)
+        h = 0.0
     endif
     if (<player> = 1)
-        Change re_battle_p1_diff = 0
+        Change re_battle_health_p1 = <h>
     else
-        Change re_battle_p2_diff = 0
+        Change re_battle_health_p2 = <h>
+    endif
+    re_battle_update_meter player = <player>
+    if (<h> <= 0.0)
+        re_battle_knockout loser = <player>
     endif
 endscript
 
-// -----------------------------------------------------------------------------
-// Temporizador de Inversion Zurdos (flip horizontal de highway)
-// -----------------------------------------------------------------------------
-script re_battle_lefty_timer player = 1
-    setscriptcannotpause
-    FormatText checksumname = cont "highway_containerp%d" d = <player>
-    if ScreenElementExists id = <cont>
-        <cont> :SE_SetProps scale = (-1.0, 1.0)
+script re_battle_knockout loser = 1
+    if ($re_battle_over = 1)
+        return
     endif
-    Wait 390 gameframes
-    if ScreenElementExists id = <cont>
-        <cont> :SE_SetProps scale = (1.0, 1.0)
+    Change re_battle_over = 1
+    re_battle_other player = <loser>
+    re_battle_clear_effects player = 1
+    re_battle_clear_effects player = 2
+    if ($re_battle_vs_cpu = 1)
+        if (<loser> = $re_battle_cpu_player)
+            re_battle_alert text = "HAS GANADO LA BATALLA"
+            SpawnScriptNow re_battle_finish params = { won = 1 }
+        else
+            re_battle_alert text = "HAS PERDIDO LA BATALLA"
+            SpawnScriptNow re_battle_finish params = { won = 0 }
+        endif
+    else
+        FormatText textname = msg "GANA EL JUGADOR %d" d = <other>
+        re_battle_alert text = <msg>
+        SpawnScriptNow re_battle_finish params = { won = 1 }
     endif
 endscript
 
+script re_battle_finish won = 1
+    Wait 2 seconds
+    if (<won> = 1)
+        if not ScriptIsRunning GuitarEvent_SongWon
+            SpawnScriptNow noqbid GuitarEvent_SongWon
+        endif
+    else
+        SpawnScriptNow GuitarEvent_SongFailed
+    endif
+endscript
+
+// nota del jugador (desde GuitarEvent_HitNotes / GuitarEvent_MissedNote)
+script re_battle_player_note player = 1 good = 1
+    if ($re_battle_active = 0 or $re_battle_over = 1)
+        return
+    endif
+    re_battle_is_cpu player = <player>
+    if (<cpu> = 1)
+        if ($re_battle_cpu_bot = 0)
+            return
+        endif
+        if (<good> = 0)
+            Change re_battle_cpu_recent_miss = 8
+        elseif ($re_battle_cpu_recent_miss > 0)
+            Change re_battle_cpu_recent_miss = ($re_battle_cpu_recent_miss - 1)
+        endif
+    endif
+    re_battle_note_delta player = <player> good = <good>
+    if (<good> = 0)
+        re_battle_now
+        if (<player> = 1)
+            double_until = ($re_battle_p1_double_until)
+        else
+            double_until = ($re_battle_p2_double_until)
+        endif
+        if (<now> < <double_until>)
+            delta = (<delta> * 2.0)
+        endif
+    endif
+    re_battle_add_health player = <player> delta = <delta>
+    if ($re_battle_vs_cpu = 1 and $re_battle_cpu_bot = 0)
+        if (<player> = $re_battle_human_player)
+            re_battle_cpu_note
+        endif
+    endif
+endscript
+
+// la CPU toca la misma nota que el jugador: acierta salvo que este bajo un ataque
+// (ApplyBossBattleGemMisses de GH3: PowerUpMissedNote / BrokenStringMissedNote por dificultad)
+script re_battle_cpu_accuracy
+    cpu = ($re_battle_cpu_player)
+    re_battle_boss_values
+    re_battle_now
+    if (<cpu> = 1)
+        whammy_left = ($re_battle_p1_whammy_left)
+        broken = ($re_battle_p1_broken)
+        until = ($re_battle_p1_until)
+    else
+        whammy_left = ($re_battle_p2_whammy_left)
+        broken = ($re_battle_p2_broken)
+        until = ($re_battle_p2_until)
+    endif
+    miss = 0
+    if (<whammy_left> > 0)
+        miss = 100
+    elseif (<broken> >= 0)
+        miss = <broken_missed>
+    elseif (<now> < <until>)
+        miss = <missed>
+    endif
+    SetPlayerInfo <cpu> bot_hit_percent = ((100.0 - <miss>) / 100.0)
+endscript
+
+script re_battle_cpu_note
+    cpu = ($re_battle_cpu_player)
+    re_battle_boss_values
+    re_battle_now
+    miss = 0
+    if (<cpu> = 1)
+        whammy_left = ($re_battle_p1_whammy_left)
+        broken = ($re_battle_p1_broken)
+        until = ($re_battle_p1_until)
+    else
+        whammy_left = ($re_battle_p2_whammy_left)
+        broken = ($re_battle_p2_broken)
+        until = ($re_battle_p2_until)
+    endif
+    if (<whammy_left> > 0)
+        miss = 100
+    elseif (<broken> >= 0)
+        miss = <broken_missed>
+    elseif (<now> < <until>)
+        miss = <missed>
+    endif
+    good = 1
+    if (<miss> > 0)
+        GetRandomValue name = roll a = 0 b = 99 integer
+        if (<roll> < <miss>)
+            good = 0
+        endif
+    endif
+    if (<good> = 0)
+        Change re_battle_cpu_recent_miss = 8
+    elseif ($re_battle_cpu_recent_miss > 0)
+        Change re_battle_cpu_recent_miss = ($re_battle_cpu_recent_miss - 1)
+    endif
+    re_battle_note_delta player = <cpu> good = <good>
+    if (<good> = 0)
+        if (<cpu> = 1)
+            double_until = ($re_battle_p1_double_until)
+        else
+            double_until = ($re_battle_p2_double_until)
+        endif
+        if (<now> < <double_until>)
+            delta = (<delta> * 2.0)
+        endif
+    endif
+    re_battle_add_health player = <cpu> delta = <delta>
+endscript
+
 // -----------------------------------------------------------------------------
-// Cuerda Rota: Seleccionar traste aleatorio
+// Cartas
 // -----------------------------------------------------------------------------
-script re_battle_broken_string_get_fret
-    Change re_battle_rand_seed = (($re_battle_rand_seed * 1103515245 + 12345) / 65536)
-    fret_num = ($re_battle_rand_seed - (($re_battle_rand_seed / 5) * 5))
-    switch <fret_num>
-        case 0
-            FormatText textname = fret_name "VERDE"
+script re_battle_get_cards player = 1
+    if (<player> = 1)
+        return count = ($re_battle_p1_count) s0 = ($re_battle_p1_slot0) s1 = ($re_battle_p1_slot1) s2 = ($re_battle_p1_slot2) last = ($re_battle_p1_last)
+    endif
+    return count = ($re_battle_p2_count) s0 = ($re_battle_p2_slot0) s1 = ($re_battle_p2_slot1) s2 = ($re_battle_p2_slot2) last = ($re_battle_p2_last)
+endscript
+
+script re_battle_set_cards player = 1 count = 0 s0 = 0 s1 = 0 s2 = 0
+    if (<player> = 1)
+        Change re_battle_p1_count = <count>
+        Change re_battle_p1_slot0 = <s0>
+        Change re_battle_p1_slot1 = <s1>
+        Change re_battle_p1_slot2 = <s2>
+    else
+        Change re_battle_p2_count = <count>
+        Change re_battle_p2_slot0 = <s0>
+        Change re_battle_p2_slot1 = <s1>
+        Change re_battle_p2_slot2 = <s2>
+    endif
+endscript
+
+// carta de arriba de la pila
+script re_battle_top_card player = 1
+    re_battle_get_cards player = <player>
+    switch <count>
         case 1
-            FormatText textname = fret_name "ROJO"
+            return top = <s0>
         case 2
-            FormatText textname = fret_name "AMARILLO"
+            return top = <s1>
         case 3
-            FormatText textname = fret_name "AZUL"
+            return top = <s2>
         default
-            FormatText textname = fret_name "NARANJA"
-            fret_num = 4
+            return top = 0
     endswitch
-    return fret_name = <fret_name> fret_num = <fret_num>
+endscript
+
+// battlemode_select de GH3: sorteo por pesos
+script re_battle_pick_powerup player = 1
+    if ($re_battle_sudden_death = 1)
+        return powerup = 8
+    endif
+    re_battle_get_health player = <player>
+    losing = 0
+    if (<health> <= 0.5)
+        losing = 1
+    endif
+    re_battle_get_cards player = <player>
+    re_battle_top_card player = <player>
+    re_battle_other player = <player>
+    re_battle_diff_index player = <other>
+    victim_idx = <idx>
+    total = 0
+    i = 1
+    begin
+        re_battle_powerup_weight powerup = <i> losing = <losing>
+        if (<i> = <last> or <i> = <top>)
+            w = 0
+        endif
+        if (<i> = 2 and <victim_idx> = 3)
+            w = 0
+        endif
+        total = (<total> + <w>)
+        i = (<i> + 1)
+    repeat 8
+    if (<total> <= 0)
+        return powerup = 1
+    endif
+    GetRandomValue name = roll a = 0 b = (<total> - 1) integer
+    acc = 0
+    i = 1
+    pick = 1
+    begin
+        re_battle_powerup_weight powerup = <i> losing = <losing>
+        if (<i> = <last> or <i> = <top>)
+            w = 0
+        endif
+        if (<i> = 2 and <victim_idx> = 3)
+            w = 0
+        endif
+        acc = (<acc> + <w>)
+        if (<roll> < <acc>)
+            pick = <i>
+            break
+        endif
+        i = (<i> + 1)
+    repeat 8
+    return powerup = <pick>
+endscript
+
+// battlemode_ready: carta nueva arriba; con la pila llena se cambia la de arriba
+script re_battle_award player = 1 powerup = 0
+    if ($re_battle_active = 0 or $re_battle_over = 1)
+        return
+    endif
+    if (<powerup> = 0)
+        re_battle_pick_powerup player = <player>
+    endif
+    if (<player> = 1)
+        Change re_battle_p1_last = <powerup>
+    else
+        Change re_battle_p2_last = <powerup>
+    endif
+    re_battle_get_cards player = <player>
+    switch <count>
+        case 0
+            re_battle_set_cards player = <player> count = 1 s0 = <powerup>
+        case 1
+            re_battle_set_cards player = <player> count = 2 s0 = <s0> s1 = <powerup>
+        case 2
+            re_battle_set_cards player = <player> count = 3 s0 = <s0> s1 = <s1> s2 = <powerup>
+        default
+            re_battle_set_cards player = <player> count = 3 s0 = <s0> s1 = <s1> s2 = <powerup>
+    endswitch
+    re_battle_is_cpu player = <player>
+    if (<visual> = 1)
+        SpawnScriptNow re_battle_card_fly params = { player = <player> powerup = <powerup> }
+    else
+        re_battle_update_cards player = <player> new_card = 1
+    endif
+    re_battle_is_cpu player = <player>
+    if (<cpu> = 1)
+        re_battle_boss_values
+        re_battle_now
+        Change re_battle_cpu_next_fire = (<now> + (<fire_delay> * 1000))
+        Change re_battle_cpu_next_card = (<now> + 45000)
+    else
+        re_battle_powerup_info powerup = <powerup>
+        re_battle_highway_text player = <player> text = <name>
+    endif
+endscript
+
+// battle_trigger_on: lanzar la carta de arriba contra el rival
+script re_battle_fire player = 1
+    if ($re_battle_active = 0 or $re_battle_over = 1)
+        return
+    endif
+    re_battle_get_cards player = <player>
+    if (<count> = 0)
+        return
+    endif
+    re_battle_top_card player = <player>
+    switch <count>
+        case 1
+            re_battle_set_cards player = <player> count = 0
+        case 2
+            re_battle_set_cards player = <player> count = 1 s0 = <s0>
+        default
+            re_battle_set_cards player = <player> count = 2 s0 = <s0> s1 = <s1>
+    endswitch
+    re_battle_update_cards player = <player>
+    re_battle_other player = <player>
+    re_battle_attack attacker = <player> victim = <other> powerup = <top>
 endscript
 
 // -----------------------------------------------------------------------------
-// Temporizador de Cuerda Rota para jugador humano
+// Ataques
 // -----------------------------------------------------------------------------
-script re_battle_broken_string_timer player = 1 fret = 0
-    setscriptcannotpause
+script re_battle_attack attacker = 1 victim = 2 powerup = 1
+    re_battle_powerup_info powerup = <powerup>
+    re_battle_drain_offset player = <victim>
+    drain = (<drain> + <offset>)
+    re_battle_now
+    until = (<now> + <drain>)
+    re_battle_is_cpu player = <victim>
+    victim_cpu = <visual>
+    // victim_cpu = 0 cuando la victima tiene autopista en pantalla (jugador o CPU bot)
+    if (<visual> = 1)
+        victim_cpu = 0
+    else
+        victim_cpu = 1
+    endif
+    re_battle_highway_text player = <victim> text = <name>
+    if (<victim_cpu> = 0)
+        if (<bolt> = 1)
+            if ($re_battle_vs_cpu = 0 or $re_battle_cpu_bot = 1)
+                SpawnScriptNow competitive_p2p_bolt_spawned params = { attacker = <attacker> victim = <victim> }
+            endif
+        endif
+        SpawnScriptNow re_battle_hammer_highway params = { player = <victim> }
+    endif
+    re_battle_hammer_meter player = <victim>
+    // drenaje: durante este tiempo la CPU falla notas (y Notas dobles cuesta el doble)
+    if (<powerup> != 4 and <powerup> != 8)
+        if (<victim> = 1)
+            Change re_battle_p1_until = <until>
+        else
+            Change re_battle_p2_until = <until>
+        endif
+    endif
+    switch <powerup>
+        case 1
+            if (<victim_cpu> = 0)
+                SpawnScriptNow re_battle_amp_overload params = { player = <victim> ms = <drain> }
+            endif
+        case 2
+            if (<victim_cpu> = 0)
+                SpawnScriptNow re_battle_difficulty_up params = { player = <victim> ms = <drain> }
+            endif
+        case 3
+            if (<victim> = 1)
+                Change re_battle_p1_double_until = <until>
+            else
+                Change re_battle_p2_double_until = <until>
+            endif
+            if (<victim_cpu> = 0)
+                SpawnScriptNow re_battle_sway_highway params = { player = <victim> ms = <drain> }
+            endif
+        case 4
+            re_battle_steal thief = <attacker> victim = <victim>
+        case 5
+            if (<victim_cpu> = 0)
+                SpawnScriptNow re_battle_lefty params = { player = <victim> ms = <drain> }
+            endif
+        case 6
+            re_battle_break_string player = <victim>
+        case 7
+            re_battle_whammy_attack player = <victim>
+        default
+            SpawnScriptNow re_battle_death_drain params = { player = <victim> }
+    endswitch
+endscript
+
+// Robar poder: la carta de arriba del rival pasa a la pila del ladron
+script re_battle_steal thief = 1 victim = 2
+    re_battle_get_cards player = <victim>
+    if (<count> = 0)
+        re_battle_highway_text player = <thief> text = "EL RIVAL NO TENIA ATAQUES"
+        return
+    endif
+    re_battle_top_card player = <victim>
+    switch <count>
+        case 1
+            re_battle_set_cards player = <victim> count = 0
+        case 2
+            re_battle_set_cards player = <victim> count = 1 s0 = <s0>
+        default
+            re_battle_set_cards player = <victim> count = 2 s0 = <s0> s1 = <s1>
+    endswitch
+    re_battle_update_cards player = <victim>
+    SpawnScriptNow re_battle_steal_hand params = { from = <victim> to = <thief> }
+    re_battle_award player = <thief> powerup = <top>
+endscript
+
+// Sobrecarga de ampli: la autopista parpadea (flicker_gems de GH3, mas rapido en dificultades altas)
+script re_battle_amp_overload player = 1 ms = 7500
+    re_battle_now
+    end_at = (<now> + <ms>)
+    begin
+        if ($re_battle_over = 1 or $re_battle_active = 0)
+            break
+        endif
+        re_battle_now
+        if (<now> >= <end_at>)
+            break
+        endif
+        competitive_lightning_strike player = <player> notes = [ green red yellow blue orange ]
+        Wait 1.2 seconds
+    repeat
+endscript
+
+// Notas dobles: el motor de WoR no puede anadir notas a la pista; aqui cada fallo cuesta el doble
+// y la autopista se mueve
+script re_battle_sway_highway player = 1 ms = 5000
+    FormatText checksumname = hwy "highway_containerp%d" d = <player>
+    if not ScreenElementExists id = <hwy>
+        return
+    endif
+    <hwy> :SE_GetProps pos
+    home = <pos>
+    re_battle_now
+    end_at = (<now> + <ms>)
+    begin
+        re_battle_now
+        if (<now> >= <end_at> or $re_battle_over = 1 or $re_battle_active = 0)
+            break
+        endif
+        if not ScreenElementExists id = <hwy>
+            return
+        endif
+        <hwy> :SE_SetProps pos = (<home> + (8.0, 0.0)) time = 0.35
+        Wait 0.35 seconds
+        if not ScreenElementExists id = <hwy>
+            return
+        endif
+        <hwy> :SE_SetProps pos = (<home> - (8.0, 0.0)) time = 0.35
+        Wait 0.35 seconds
+    repeat
+    if ScreenElementExists id = <hwy>
+        <hwy> :SE_SetProps pos = <home> time = 0.2
+    endif
+endscript
+
+// hammer_highway de GH3: la autopista de la victima da un golpe hacia abajo y vuelve
+script re_battle_hammer_highway player = 1
+    FormatText checksumname = hwy "highway_containerp%d" d = <player>
+    if not ScreenElementExists id = <hwy>
+        return
+    endif
+    if ScriptIsRunning re_battle_sway_highway
+        return
+    endif
+    <hwy> :SE_GetProps pos
+    home = <pos>
+    <hwy> :SE_SetProps pos = (<home> + (0.0, 14.0)) time = 0.06
+    Wait 0.06 seconds
+    if ScreenElementExists id = <hwy>
+        <hwy> :SE_SetProps pos = <home> time = 0.18
+    endif
+endscript
+
+// Subir dificultad: un nivel mas durante el ataque
+script re_battle_difficulty_up player = 1 ms = 5000
+    if (<player> = 1)
+        GetPlayerInfo <player> difficulty
+        if ($re_battle_p1_diffup = 0)
+            Change re_battle_p1_diff_orig = <difficulty>
+        endif
+        Change re_battle_p1_diffup = 1
+    else
+        GetPlayerInfo <player> difficulty
+        if ($re_battle_p2_diffup = 0)
+            Change re_battle_p2_diff_orig = <difficulty>
+        endif
+        Change re_battle_p2_diffup = 1
+    endif
+    switch <difficulty>
+        case beginner
+            up = easy
+        case easy
+            up = medium
+        case medium
+            up = hard
+        default
+            up = expert
+    endswitch
+    re_battle_set_difficulty player = <player> difficulty = <up>
+    Wait (<ms> / 1000.0) seconds
+    re_battle_restore_difficulty player = <player>
+endscript
+
+script re_battle_restore_difficulty player = 1
+    if (<player> = 1)
+        if ($re_battle_p1_diffup = 0)
+            return
+        endif
+        Change re_battle_p1_diffup = 0
+        orig = ($re_battle_p1_diff_orig)
+    else
+        if ($re_battle_p2_diffup = 0)
+            return
+        endif
+        Change re_battle_p2_diffup = 0
+        orig = ($re_battle_p2_diff_orig)
+    endif
+    SpawnScriptNow re_battle_set_difficulty params = { player = <player> difficulty = <orig> }
+endscript
+
+// como competitive_adjust_difficulty, sin el medidor competitivo: espera a que no haya notas en
+// juego (block_until_diff_safe) y ajusta la velocidad de la pista en 2 s
+script re_battle_set_difficulty player = 1 difficulty = expert
+    block_until_diff_safe player = <player>
+    if (<safe> = 0)
+        return
+    endif
+    SetPlayerInfo <player> difficulty = <difficulty>
+    FormatText checksumname = morph_id "re_battle_morph_speed_p%d" d = <player>
+    KillSpawnedScript id = <morph_id>
+    SpawnScriptNow id = <morph_id> morph_scroll_speed params = { player = <player> difficulty = <difficulty> blend_time = 2 }
+endscript
+
+// Zurdo: la autopista y los botones cambian de lado (lefthanded_gems / lefthanded_button_ups)
+script re_battle_lefty player = 1 ms = 5000
+    if (<player> = 1)
+        if ($re_battle_p1_lefty = 0)
+            GetPlayerInfo <player> lefthanded_gems
+            Change re_battle_p1_lefty_orig = <lefthanded_gems>
+        endif
+        Change re_battle_p1_lefty = 1
+        orig = ($re_battle_p1_lefty_orig)
+    else
+        if ($re_battle_p2_lefty = 0)
+            GetPlayerInfo <player> lefthanded_gems
+            Change re_battle_p2_lefty_orig = <lefthanded_gems>
+        endif
+        Change re_battle_p2_lefty = 1
+        orig = ($re_battle_p2_lefty_orig)
+    endif
+    flipped = 1
+    if (<orig> = 1)
+        flipped = 0
+    endif
+    SetPlayerInfo <player> lefthanded_gems = <flipped>
+    SetPlayerInfo <player> lefthanded_button_ups = <flipped>
+    Wait (<ms> / 1000.0) seconds
+    re_battle_restore_lefty player = <player>
+endscript
+
+script re_battle_restore_lefty player = 1
+    if (<player> = 1)
+        if ($re_battle_p1_lefty = 0)
+            return
+        endif
+        Change re_battle_p1_lefty = 0
+        orig = ($re_battle_p1_lefty_orig)
+    else
+        if ($re_battle_p2_lefty = 0)
+            return
+        endif
+        Change re_battle_p2_lefty = 0
+        orig = ($re_battle_p2_lefty_orig)
+    endif
+    SetPlayerInfo <player> lefthanded_gems = <orig>
+    SetPlayerInfo <player> lefthanded_button_ups = <orig>
+endscript
+
+// Cuerda rota: un traste deja de funcionar hasta pulsarlo 6/8/10/12 veces (en facil solo los 3
+// primeros, en medio los 4 primeros)
+script re_battle_break_string player = 1
+    if (<player> = 1)
+        if ($re_battle_p1_broken >= 0)
+            return
+        endif
+    else
+        if ($re_battle_p2_broken >= 0)
+            return
+        endif
+    endif
+    re_battle_diff_index player = <player>
+    highest = 5
+    if (<idx> = 0)
+        highest = 3
+    elseif (<idx> = 1)
+        highest = 4
+    endif
+    GetRandomValue name = fret a = 0 b = (<highest> - 1) integer
+    re_battle_repair_count player = <player>
+    re_battle_is_cpu player = <player>
+    if (<cpu> = 1)
+        re_battle_boss_values
+        count = <repair_string>
+    endif
     if (<player> = 1)
         Change re_battle_p1_broken = <fret>
+        Change re_battle_p1_broken_left = <count>
     else
         Change re_battle_p2_broken = <fret>
+        Change re_battle_p2_broken_left = <count>
     endif
-    FormatText checksumname = cont "highway_containerp%d" d = <player>
-    if ScreenElementExists id = <cont>
-        <cont> :SE_SetProps rgba = [ 255 120 120 220 ]
+    re_battle_update_mask player = <player>
+    switch <fret>
+        case 0
+            fret_name = "VERDE"
+        case 1
+            fret_name = "ROJO"
+        case 2
+            fret_name = "AMARILLO"
+        case 3
+            fret_name = "AZUL"
+        default
+            fret_name = "NARANJA"
+    endswitch
+    if (<cpu> = 1)
+        SpawnScriptNow re_battle_cpu_repair params = { player = <player> whammy = 0 }
+    else
+        SpawnScriptNow re_battle_repair_string params = { player = <player> fret = <fret> }
     endif
-    Wait 330 gameframes
-    if ScreenElementExists id = <cont>
-        <cont> :SE_SetProps rgba = [ 255 255 255 255 ]
+endscript
+
+// Whammy: no se puede tocar ninguna nota hasta mover la palanca 3/4/5/6 veces
+script re_battle_whammy_attack player = 1
+    re_battle_repair_count player = <player> whammy = 1
+    re_battle_is_cpu player = <player>
+    if (<cpu> = 1)
+        re_battle_boss_values
+        count = <repair_whammy>
     endif
     if (<player> = 1)
+        if ($re_battle_p1_whammy_left > 0)
+            Change re_battle_p1_whammy_left = ($re_battle_p1_whammy_left + <count>)
+            return
+        endif
+        Change re_battle_p1_whammy_left = <count>
+    else
+        if ($re_battle_p2_whammy_left > 0)
+            Change re_battle_p2_whammy_left = ($re_battle_p2_whammy_left + <count>)
+            return
+        endif
+        Change re_battle_p2_whammy_left = <count>
+    endif
+    re_battle_update_mask player = <player>
+    if (<cpu> = 1)
+        SpawnScriptNow re_battle_cpu_repair params = { player = <player> whammy = 1 }
+    else
+        SpawnScriptNow re_battle_repair_whammy params = { player = <player> }
+    endif
+endscript
+
+// trastes que el juego no ve (battle_input.cpp): bit 0 verde ... bit 4 naranja
+script re_battle_update_mask player = 1
+    if (<player> = 1)
+        broken = ($re_battle_p1_broken)
+        whammy_left = ($re_battle_p1_whammy_left)
+    else
+        broken = ($re_battle_p2_broken)
+        whammy_left = ($re_battle_p2_whammy_left)
+    endif
+    mask = 0
+    if (<whammy_left> > 0)
+        mask = 31
+    else
+        switch <broken>
+            case 0
+                mask = 1
+            case 1
+                mask = 2
+            case 2
+                mask = 4
+            case 3
+                mask = 8
+            case 4
+                mask = 16
+        endswitch
+    endif
+    re_battle_is_cpu player = <player>
+    if (<cpu> = 1)
+        mask = 0
+    endif
+    if (<player> = 1)
+        Change re_battle_mask_p1 = <mask>
+    else
+        Change re_battle_mask_p2 = <mask>
+    endif
+    re_battle_update_attack_icons player = <player>
+endscript
+
+script re_battle_fret_bit fret = 0
+    switch <fret>
+        case 0
+            return bit = 1
+        case 1
+            return bit = 2
+        case 2
+            return bit = 4
+        case 3
+            return bit = 8
+        default
+            return bit = 16
+    endswitch
+endscript
+
+// el traste esta pulsado en el mando real (sin mascara)?
+script re_battle_fret_down player = 1 fret = 0
+    if (<player> = 1)
+        frets = ($re_battle_frets_p1)
+    else
+        frets = ($re_battle_frets_p2)
+    endif
+    re_battle_fret_bit fret = <fret>
+    // sin operadores de bits: se quitan los bits altos restando
+    v = <frets>
+    b = 16
+    begin
+        if (<b> = <bit>)
+            if (<v> >= <b>)
+                return down = 1
+            endif
+            return down = 0
+        endif
+        if (<v> >= <b>)
+            v = (<v> - <b>)
+        endif
+        b = (<b> / 2)
+    repeat 5
+    return down = 0
+endscript
+
+script re_battle_repair_string player = 1 fret = 0
+    was_down = 1
+    begin
+        if ($re_battle_active = 0 or $re_battle_over = 1)
+            break
+        endif
+        re_battle_fret_down player = <player> fret = <fret>
+        if (<down> = 1 and <was_down> = 0)
+            if (<player> = 1)
+                Change re_battle_p1_broken_left = ($re_battle_p1_broken_left - 1)
+                left = ($re_battle_p1_broken_left)
+            else
+                Change re_battle_p2_broken_left = ($re_battle_p2_broken_left - 1)
+                left = ($re_battle_p2_broken_left)
+            endif
+            re_battle_update_attack_icons player = <player>
+            if (<left> <= 0)
+                break
+            endif
+        endif
+        was_down = <down>
+        Wait 1 gameframe
+    repeat
+    if (<player> = 1)
         Change re_battle_p1_broken = -1
+        Change re_battle_p1_broken_left = 0
     else
         Change re_battle_p2_broken = -1
+        Change re_battle_p2_broken_left = 0
     endif
-    FormatText textname = rep_msg "CUERDA REPARADA!"
-    re_battle_create_on_highway_text player = <player> text = <rep_msg>
+    re_battle_update_mask player = <player>
+    if ($re_battle_over = 0)
+        re_battle_highway_text player = <player> text = "CUERDA REPARADA"
+    endif
 endscript
 
-// -----------------------------------------------------------------------------
-// Temporizador de Whammy Atascado para jugador humano
-// -----------------------------------------------------------------------------
-script re_battle_whammy_timer player = 1
-    setscriptcannotpause
-    FormatText checksumname = cont "nowbar_container_p%d" d = <player>
-    if ScreenElementExists id = <cont>
-        <cont> :SE_SetProps rgba = [ 255 80 40 255 ]
-    endif
-    Wait 330 gameframes
-    if ScreenElementExists id = <cont>
-        <cont> :SE_SetProps rgba = [ 255 255 255 255 ]
-    endif
-    FormatText textname = ok_msg "WHAMMY LIBERADO!"
-    re_battle_create_on_highway_text player = <player> text = <ok_msg>
-endscript
-
-// -----------------------------------------------------------------------------
-// Temporizador de Sobrecarga de Amplificador para jugador humano
-// -----------------------------------------------------------------------------
-script re_battle_overload_timer player = 1
-    setscriptcannotpause
-    FormatText checksumname = cont "highway_containerp%d" d = <player>
-    if not ScreenElementExists id = <cont>
-        return
-    endif
+script re_battle_repair_whammy player = 1
+    pulled = 1
     begin
-        <cont> :SE_SetProps {
-            pos = (15, -10)
-            rgba = [ 255 255 255 140 ]
-        }
-        Wait 2 gameframes
-        <cont> :SE_SetProps {
-            pos = (-15, 10)
-            rgba = [ 255 180 80 255 ]
-        }
-        Wait 2 gameframes
-    repeat 18
-    if ScreenElementExists id = <cont>
-        <cont> :SE_SetProps {
-            pos = (0, 0)
-            rgba = [ 255 255 255 255 ]
-        }
-    endif
-endscript
-
-// -----------------------------------------------------------------------------
-// Bucle de Inteligencia Artificial de la CPU (VS CPU)
-// -----------------------------------------------------------------------------
-script re_battle_cpu_ai_loop
-    setscriptcannotpause
-    begin
-        if ($re_battle_active = 0)
-            return
+        if ($re_battle_active = 0 or $re_battle_over = 1)
+            break
         endif
-        if ($re_battle_vs_cpu = 0)
-            return
-        endif
-        Wait 30 gameframes
-
-        diff = ($re_battle_cpu_diff)
-
-        // 1. Estado de aturdimiento y ataques recibidos
-        under_attack = 0
-        if ($re_battle_cpu_stun_ticks > 0)
-            Change re_battle_cpu_stun_ticks = ($re_battle_cpu_stun_ticks - 1)
-            Change re_battle_cpu_health = ($re_battle_cpu_health - 3)
-            under_attack = 1
-        endif
-        if ($re_battle_cpu_whammy_ticks > 0)
-            Change re_battle_cpu_whammy_ticks = ($re_battle_cpu_whammy_ticks - 1)
-            Change re_battle_cpu_health = ($re_battle_cpu_health - 3)
-            under_attack = 1
-        endif
-        if ($re_battle_cpu_broken_fret >= 0)
-            Change re_battle_cpu_health = ($re_battle_cpu_health - 3)
-            under_attack = 1
-        endif
-
-        // 2. Tendencia de salud normal (cuando no esta bajo ataque)
-        if (<under_attack> = 0)
-            switch <diff>
-                case 0
-                    // Facil: se mantiene alrededor de 55
-                    if ($re_battle_cpu_health < 55)
-                        Change re_battle_cpu_health = ($re_battle_cpu_health + 1)
-                    endif
-                case 1
-                    // Medio: se mantiene alrededor de 70
-                    if ($re_battle_cpu_health < 70)
-                        Change re_battle_cpu_health = ($re_battle_cpu_health + 1)
-                    endif
-                case 2
-                    // Dificil: se mantiene alrededor de 80
-                    if ($re_battle_cpu_health < 80)
-                        Change re_battle_cpu_health = ($re_battle_cpu_health + 1)
-                    endif
-                default
-                    // Experto: recupera hasta 90
-                    if ($re_battle_cpu_health < 90)
-                        Change re_battle_cpu_health = ($re_battle_cpu_health + 1)
-                    endif
-            endswitch
-        endif
-
-        // 3. Muerte Subita / Death Drain
-        if ($re_battle_sudden_death = 1)
-            Change re_battle_cpu_health = ($re_battle_cpu_health - 4)
-        endif
-
-        // Limites de salud
-        if ($re_battle_cpu_health > 100)
-            Change re_battle_cpu_health = 100
-        endif
-
-        // 4. Actualizar barra visual de la CPU
-        re_battle_update_cpu_hud
-
-        // 5. Comprobar si la CPU fue eliminada (K.O.)
-        if ($re_battle_cpu_health <= 0)
-            Change re_battle_cpu_health = 0
-            re_battle_update_cpu_hud
-            FormatText textname = win_msg "HAS DERROTADO A LA CPU! VICTORIA!"
-            re_battle_create_on_highway_text player = ($re_battle_human_player) text = <win_msg>
-            re_battle_eliminate_player player = ($re_battle_cpu_player)
-            return
-        endif
-
-        // 6. Progresion de Star Power para conseguir ataques
-        prog_inc = 4
-        switch <diff>
-            case 0
-                prog_inc = 4
-            case 1
-                prog_inc = 7
-            case 2
-                prog_inc = 10
-            default
-                prog_inc = 14
-        endswitch
-
-        Change re_battle_cpu_progress = ($re_battle_cpu_progress + <prog_inc>)
-        if ($re_battle_cpu_progress >= 100)
-            Change re_battle_cpu_progress = 0
-            re_battle_award_powerup player = ($re_battle_cpu_player)
-        endif
-
-        // 7. Lanzamiento de ataques por parte de la CPU
-        cpu_p = ($re_battle_cpu_player)
-        has_pow = 0
-        if (<cpu_p> = 1)
-            has_pow = ($re_battle_p1_slot0)
+        if (<player> = 1)
+            w = ($re_battle_whammy_p1)
         else
-            has_pow = ($re_battle_p2_slot0)
+            w = ($re_battle_whammy_p2)
         endif
+        if (<w> >= 75 and <pulled> = 0)
+            pulled = 1
+            if (<player> = 1)
+                Change re_battle_p1_whammy_left = ($re_battle_p1_whammy_left - 1)
+                left = ($re_battle_p1_whammy_left)
+            else
+                Change re_battle_p2_whammy_left = ($re_battle_p2_whammy_left - 1)
+                left = ($re_battle_p2_whammy_left)
+            endif
+            re_battle_update_attack_icons player = <player>
+            if (<left> <= 0)
+                break
+            endif
+        elseif (<w> <= 55)
+            pulled = 0
+        endif
+        Wait 1 gameframe
+    repeat
+    if (<player> = 1)
+        Change re_battle_p1_whammy_left = 0
+    else
+        Change re_battle_p2_whammy_left = 0
+    endif
+    re_battle_update_mask player = <player>
+    if ($re_battle_over = 0)
+        re_battle_highway_text player = <player> text = "WHAMMY LIBERADO"
+    endif
+endscript
 
-        if (<has_pow> > 0)
-            Change re_battle_cpu_attack_delay = ($re_battle_cpu_attack_delay + 1)
-            // Umbral de retardo segun dificultad
-            threshold = 12
-            switch <diff>
-                case 0
-                    threshold = 12
-                case 1
-                    threshold = 7
-                case 2
-                    threshold = 4
-                default
-                    threshold = 2
-            endswitch
-
-            if ($re_battle_cpu_attack_delay >= <threshold>)
-                Change re_battle_cpu_attack_delay = 0
-                re_battle_trigger_powerup player = <cpu_p>
+// la CPU repara al ritmo de los jefes de GH3 (BrokenStringSpeed / WhammySpeed, maximo 60 s)
+script re_battle_cpu_repair player = 2 whammy = 0
+    re_battle_boss_values
+    step = <string_speed>
+    if (<whammy> = 1)
+        step = <whammy_speed>
+    endif
+    re_battle_now
+    give_up = (<now> + 60000)
+    begin
+        Wait <step> seconds
+        if ($re_battle_active = 0 or $re_battle_over = 1)
+            break
+        endif
+        re_battle_now
+        if (<now> >= <give_up>)
+            break
+        endif
+        if (<player> = 1)
+            if (<whammy> = 1)
+                Change re_battle_p1_whammy_left = ($re_battle_p1_whammy_left - 1)
+                left = ($re_battle_p1_whammy_left)
+            else
+                Change re_battle_p1_broken_left = ($re_battle_p1_broken_left - 1)
+                left = ($re_battle_p1_broken_left)
             endif
         else
-            Change re_battle_cpu_attack_delay = 0
+            if (<whammy> = 1)
+                Change re_battle_p2_whammy_left = ($re_battle_p2_whammy_left - 1)
+                left = ($re_battle_p2_whammy_left)
+            else
+                Change re_battle_p2_broken_left = ($re_battle_p2_broken_left - 1)
+                left = ($re_battle_p2_broken_left)
+            endif
+        endif
+        re_battle_update_attack_icons player = <player>
+        if (<left> <= 0)
+            break
+        endif
+    repeat
+    if (<player> = 1)
+        if (<whammy> = 1)
+            Change re_battle_p1_whammy_left = 0
+        else
+            Change re_battle_p1_broken = -1
+            Change re_battle_p1_broken_left = 0
+        endif
+    else
+        if (<whammy> = 1)
+            Change re_battle_p2_whammy_left = 0
+        else
+            Change re_battle_p2_broken = -1
+            Change re_battle_p2_broken_left = 0
+        endif
+    endif
+    re_battle_update_attack_icons player = <player>
+endscript
+
+// Drenaje mortal (battle_death_lick): la vida baja como un fallo cada 0,1 s hasta llegar a 0;
+// si ya lo estaba sufriendo, va el doble de rapido
+script re_battle_death_drain player = 1
+    if (<player> = 1)
+        speed = ($re_battle_p1_death_speed)
+    else
+        speed = ($re_battle_p2_death_speed)
+    endif
+    if (<speed> > 0.0)
+        speed = (<speed> * 0.5)
+        if (<player> = 1)
+            Change re_battle_p1_death_speed = <speed>
+        else
+            Change re_battle_p2_death_speed = <speed>
+        endif
+        return
+    endif
+    if (<player> = 1)
+        Change re_battle_p1_death_speed = 0.1
+    else
+        Change re_battle_p2_death_speed = 0.1
+    endif
+    re_battle_note_delta player = <player> good = 0
+    begin
+        if ($re_battle_active = 0 or $re_battle_over = 1)
+            break
+        endif
+        re_battle_add_health player = <player> delta = <delta>
+        if (<player> = 1)
+            speed = ($re_battle_p1_death_speed)
+        else
+            speed = ($re_battle_p2_death_speed)
+        endif
+        Wait <speed> seconds
+    repeat
+endscript
+
+script re_battle_clear_effects player = 1
+    if (<player> = 1)
+        Change re_battle_p1_broken = -1
+        Change re_battle_p1_whammy_left = 0
+        Change re_battle_p1_until = 0
+        Change re_battle_p1_double_until = 0
+        Change re_battle_p1_death_speed = 0.0
+        Change re_battle_mask_p1 = 0
+    else
+        Change re_battle_p2_broken = -1
+        Change re_battle_p2_whammy_left = 0
+        Change re_battle_p2_until = 0
+        Change re_battle_p2_double_until = 0
+        Change re_battle_p2_death_speed = 0.0
+        Change re_battle_mask_p2 = 0
+    endif
+    re_battle_is_cpu player = <player>
+    if (<visual> = 1)
+        GetNumPlayersInGame
+        if (<player> <= <num_players>)
+            re_battle_restore_lefty player = <player>
+            re_battle_restore_difficulty player = <player>
+        endif
+    endif
+endscript
+
+// -----------------------------------------------------------------------------
+// CPU: lanza sus cartas y consigue las de las frases que el jugador toca
+// -----------------------------------------------------------------------------
+script re_battle_cpu_loop
+    begin
+        if ($re_battle_active = 0 or $re_battle_over = 1 or $re_battle_vs_cpu = 0)
+            return
+        endif
+        Wait 0.25 seconds
+        cpu = ($re_battle_cpu_player)
+        re_battle_now
+        if ($re_battle_cpu_bot = 1)
+            re_battle_cpu_accuracy
+        elseif (<now> >= $re_battle_cpu_next_card)
+            Change re_battle_cpu_next_card = (<now> + 45000)
+            SpawnScriptNow re_battle_cpu_phrase
+        endif
+        re_battle_get_cards player = <cpu>
+        if (<count> > 0)
+            re_battle_now
+            if (<now> >= $re_battle_cpu_next_fire)
+                re_battle_fire player = <cpu>
+                re_battle_boss_values
+                GetRandomValue name = extra a = 0 b = 2000 integer
+                Change re_battle_cpu_next_fire = (<now> + (<fire_delay> * 1000) + <extra>)
+            endif
         endif
     repeat
 endscript
 
+script re_battle_input_loop
+    was1 = 1
+    was2 = 1
+    begin
+        if ($re_battle_active = 0 or $re_battle_over = 1)
+            return
+        endif
+        s1 = ($re_battle_star_p1)
+        s2 = ($re_battle_star_p2)
+        if (<s1> = 1 and <was1> = 0)
+            re_battle_is_cpu player = 1
+            if (<cpu> = 0)
+                re_battle_fire player = 1
+            endif
+        endif
+        if (<s2> = 1 and <was2> = 0)
+            re_battle_is_cpu player = 2
+            if (<cpu> = 0)
+                re_battle_fire player = 2
+            endif
+        endif
+        was1 = <s1>
+        was2 = <s2>
+        Wait 1 gameframe
+    repeat
+endscript
+
+// la CPU completa la frase si no ha fallado en las ultimas notas
+script re_battle_cpu_phrase delay = 0.0
+    if (<delay> > 0.0)
+        Wait <delay> seconds
+    endif
+    if ($re_battle_cpu_recent_miss > 0)
+        return
+    endif
+    re_battle_award player = ($re_battle_cpu_player)
+endscript
+
+// muerte subita en los ultimos 30 s si los dos siguen vivos (en GH3 era al acabar la cancion);
+// si la cancion acaba sin K.O. gana quien tenga mas vida
+script re_battle_song_watcher
+    Playlist_GetCurrentSong
+    SongFileManager func = get_song_end_time song_name = <current_song>
+    begin
+        if ($re_battle_active = 0 or $re_battle_over = 1)
+            return
+        endif
+        Wait 0.5 seconds
+        re_battle_now
+        if ($re_battle_sudden_death = 0)
+            if (<now> >= (<total_end_time> - 30000))
+                re_battle_start_sudden_death
+            endif
+        endif
+        if (<now> >= (<total_end_time> - 1500))
+            if ($re_battle_over = 0)
+                Change re_battle_over = 1
+                re_battle_clear_effects player = 1
+                re_battle_clear_effects player = 2
+                if ($re_battle_health_p1 >= $re_battle_health_p2)
+                    winner = 1
+                else
+                    winner = 2
+                endif
+                if ($re_battle_vs_cpu = 1)
+                    if (<winner> = $re_battle_human_player)
+                        re_battle_alert text = "HAS GANADO LA BATALLA"
+                    else
+                        re_battle_alert text = "HAS PERDIDO LA BATALLA"
+                    endif
+                else
+                    FormatText textname = msg "GANA EL JUGADOR %d" d = <winner>
+                    re_battle_alert text = <msg>
+                endif
+            endif
+            return
+        endif
+    repeat
+endscript
+
+script re_battle_start_sudden_death
+    Change re_battle_sudden_death = 1
+    re_battle_alert text = "MUERTE SUBITA" death = 1
+    // cada uno recibe un Drenaje mortal
+    re_battle_award player = 1 powerup = 8
+    re_battle_award player = 2 powerup = 8
+endscript
+
 // -----------------------------------------------------------------------------
-// HUD: Crear interfaz de inventario y Rock Meter de la CPU
+// HUD de GH3 (battle_hud_2d_elements, coordenadas de 1280x720)
 // -----------------------------------------------------------------------------
+script re_battle_rock_pos player = 1
+    if (<player> = 1)
+        return pos = (280.0, 100.0)
+    endif
+    return pos = (1180.0, 100.0)
+endscript
+
+// posicion y escala de las cartas: card_1_off, card_2_off y card_3_off encadenados
+script re_battle_card_pos player = 1 slot = 0
+    re_battle_rock_pos player = <player>
+    if (<player> = 1)
+        c1 = (<pos> + (26.0, 114.0))
+        c2 = (<c1> + (-44.0, 11.0))
+        c3 = (<c2> + (-53.0, 37.0))
+    else
+        c1 = (<pos> + (-200.0, 114.0))
+        c2 = (<c1> + (44.0, 11.0))
+        c3 = (<c2> + (53.0, 37.0))
+    endif
+    switch <slot>
+        case 0
+            return pos = <c1> scale = 1.0
+        case 1
+            return pos = <c2> scale = 0.55
+        default
+            return pos = <c3> scale = 0.4
+    endswitch
+endscript
+
 script re_battle_create_hud
     re_battle_destroy_hud
-
     CreateScreenElement {
         type = ContainerElement
         parent = root_window
         id = re_battle_hud_root
-        pos = (0, 0)
+        pos = (0.0, 0.0)
         just = [ left top ]
         z_priority = 200
     }
-
-    // Contenedor Jugador 1 (Lado izquierdo: 60, 480)
-    CreateScreenElement {
-        type = ContainerElement
-        parent = re_battle_hud_root
-        id = re_battle_hud_p1
-        pos = (60, 480)
-        just = [ left top ]
-        z_priority = 201
-    }
-
-    // Contenedor Jugador 2 / CPU (Lado derecho: 1020, 480)
-    CreateScreenElement {
-        type = ContainerElement
-        parent = re_battle_hud_root
-        id = re_battle_hud_p2
-        pos = (1020, 480)
-        just = [ left top ]
-        z_priority = 201
-    }
-
-    // Titulo P1
-    title_p1 = "ATAQUES (P1)"
-    if ($re_battle_vs_cpu = 1)
-        if ($re_battle_cpu_player = 1)
-            re_battle_get_cpu_diff_info
-            FormatText textname = title_p1 "%t" t = <diff_tag>
-        endif
-    endif
-
-    CreateScreenElement {
-        type = TextElement
-        parent = re_battle_hud_p1
-        font = fontgrid_title_a1
-        text = <title_p1>
-        scale = 0.5
-        pos = (0, -28)
-        just = [ left top ]
-        rgba = [ 240 240 240 220 ]
-    }
-
-    // P1 Slot 0
-    CreateScreenElement {
-        type = SpriteElement
-        parent = re_battle_hud_p1
-        id = re_battle_slot_bg_p1_s0
-        texture = white
-        dims = (190, 34)
-        pos = (0, 0)
-        just = [ left top ]
-        rgba = [ 15 15 20 200 ]
-    }
-    CreateScreenElement {
-        type = SpriteElement
-        parent = re_battle_hud_p1
-        id = re_battle_slot_tag_p1_s0
-        texture = white
-        dims = (5, 34)
-        pos = (0, 0)
-        just = [ left top ]
-        rgba = [ 80 80 90 180 ]
-    }
-    CreateScreenElement {
-        type = TextElement
-        parent = re_battle_hud_p1
-        id = re_battle_slot_txt_p1_s0
-        font = fontgrid_title_a1
-        text = "-"
-        scale = 0.45
-        pos = (12, 6)
-        just = [ left top ]
-        rgba = [ 120 120 130 180 ]
-    }
-
-    // P1 Slot 1
-    CreateScreenElement {
-        type = SpriteElement
-        parent = re_battle_hud_p1
-        id = re_battle_slot_bg_p1_s1
-        texture = white
-        dims = (190, 34)
-        pos = (0, 38)
-        just = [ left top ]
-        rgba = [ 15 15 20 200 ]
-    }
-    CreateScreenElement {
-        type = SpriteElement
-        parent = re_battle_hud_p1
-        id = re_battle_slot_tag_p1_s1
-        texture = white
-        dims = (5, 34)
-        pos = (0, 38)
-        just = [ left top ]
-        rgba = [ 80 80 90 180 ]
-    }
-    CreateScreenElement {
-        type = TextElement
-        parent = re_battle_hud_p1
-        id = re_battle_slot_txt_p1_s1
-        font = fontgrid_title_a1
-        text = "-"
-        scale = 0.45
-        pos = (12, 44)
-        just = [ left top ]
-        rgba = [ 120 120 130 180 ]
-    }
-
-    // P1 Slot 2
-    CreateScreenElement {
-        type = SpriteElement
-        parent = re_battle_hud_p1
-        id = re_battle_slot_bg_p1_s2
-        texture = white
-        dims = (190, 34)
-        pos = (0, 76)
-        just = [ left top ]
-        rgba = [ 15 15 20 200 ]
-    }
-    CreateScreenElement {
-        type = SpriteElement
-        parent = re_battle_hud_p1
-        id = re_battle_slot_tag_p1_s2
-        texture = white
-        dims = (5, 34)
-        pos = (0, 76)
-        just = [ left top ]
-        rgba = [ 80 80 90 180 ]
-    }
-    CreateScreenElement {
-        type = TextElement
-        parent = re_battle_hud_p1
-        id = re_battle_slot_txt_p1_s2
-        font = fontgrid_title_a1
-        text = "-"
-        scale = 0.45
-        pos = (12, 82)
-        just = [ left top ]
-        rgba = [ 120 120 130 180 ]
-    }
-
-    // Titulo P2 / CPU
-    title_p2 = "ATAQUES (P2)"
-    if ($re_battle_vs_cpu = 1)
-        if ($re_battle_cpu_player = 2)
-            re_battle_get_cpu_diff_info
-            FormatText textname = title_p2 "%t" t = <diff_tag>
-        endif
-    endif
-
-    CreateScreenElement {
-        type = TextElement
-        parent = re_battle_hud_p2
-        font = fontgrid_title_a1
-        text = <title_p2>
-        scale = 0.5
-        pos = (0, -28)
-        just = [ left top ]
-        rgba = [ 240 240 240 220 ]
-    }
-
-    // P2 Slot 0
-    CreateScreenElement {
-        type = SpriteElement
-        parent = re_battle_hud_p2
-        id = re_battle_slot_bg_p2_s0
-        texture = white
-        dims = (190, 34)
-        pos = (0, 0)
-        just = [ left top ]
-        rgba = [ 15 15 20 200 ]
-    }
-    CreateScreenElement {
-        type = SpriteElement
-        parent = re_battle_hud_p2
-        id = re_battle_slot_tag_p2_s0
-        texture = white
-        dims = (5, 34)
-        pos = (0, 0)
-        just = [ left top ]
-        rgba = [ 80 80 90 180 ]
-    }
-    CreateScreenElement {
-        type = TextElement
-        parent = re_battle_hud_p2
-        id = re_battle_slot_txt_p2_s0
-        font = fontgrid_title_a1
-        text = "-"
-        scale = 0.45
-        pos = (12, 6)
-        just = [ left top ]
-        rgba = [ 120 120 130 180 ]
-    }
-
-    // P2 Slot 1
-    CreateScreenElement {
-        type = SpriteElement
-        parent = re_battle_hud_p2
-        id = re_battle_slot_bg_p2_s1
-        texture = white
-        dims = (190, 34)
-        pos = (0, 38)
-        just = [ left top ]
-        rgba = [ 15 15 20 200 ]
-    }
-    CreateScreenElement {
-        type = SpriteElement
-        parent = re_battle_hud_p2
-        id = re_battle_slot_tag_p2_s1
-        texture = white
-        dims = (5, 34)
-        pos = (0, 38)
-        just = [ left top ]
-        rgba = [ 80 80 90 180 ]
-    }
-    CreateScreenElement {
-        type = TextElement
-        parent = re_battle_hud_p2
-        id = re_battle_slot_txt_p2_s1
-        font = fontgrid_title_a1
-        text = "-"
-        scale = 0.45
-        pos = (12, 44)
-        just = [ left top ]
-        rgba = [ 120 120 130 180 ]
-    }
-
-    // P2 Slot 2
-    CreateScreenElement {
-        type = SpriteElement
-        parent = re_battle_hud_p2
-        id = re_battle_slot_bg_p2_s2
-        texture = white
-        dims = (190, 34)
-        pos = (0, 76)
-        just = [ left top ]
-        rgba = [ 15 15 20 200 ]
-    }
-    CreateScreenElement {
-        type = SpriteElement
-        parent = re_battle_hud_p2
-        id = re_battle_slot_tag_p2_s2
-        texture = white
-        dims = (5, 34)
-        pos = (0, 76)
-        just = [ left top ]
-        rgba = [ 80 80 90 180 ]
-    }
-    CreateScreenElement {
-        type = TextElement
-        parent = re_battle_hud_p2
-        id = re_battle_slot_txt_p2_s2
-        font = fontgrid_title_a1
-        text = "-"
-        scale = 0.45
-        pos = (12, 82)
-        just = [ left top ]
-        rgba = [ 120 120 130 180 ]
-    }
-
-    // Si es partida VS CPU, anadir barra de Rock Meter para la CPU
-    if ($re_battle_vs_cpu = 1)
-        cpu_p = ($re_battle_cpu_player)
-        if (<cpu_p> = 1)
-            parent_cpu = re_battle_hud_p1
-        else
-            parent_cpu = re_battle_hud_p2
-        endif
-
-        // Marco del Rock Meter de la CPU
-        CreateScreenElement {
-            type = SpriteElement
-            parent = <parent_cpu>
-            id = re_battle_cpu_meter_frame
-            texture = white
-            dims = (190, 18)
-            pos = (0, -56)
-            just = [ left top ]
-            rgba = [ 10 10 15 220 ]
-            z_priority = 205
-        }
-        // Barra de relleno
-        CreateScreenElement {
-            type = SpriteElement
-            parent = <parent_cpu>
-            id = re_battle_cpu_meter_bar
-            texture = white
-            dims = (114, 14)
-            pos = (2, -54)
-            just = [ left top ]
-            rgba = [ 50 255 70 255 ]
-            z_priority = 206
-        }
-        // Texto de porcentaje
-        CreateScreenElement {
-            type = TextElement
-            parent = <parent_cpu>
-            id = re_battle_cpu_meter_txt
-            font = fontgrid_title_a1
-            text = "ROCK: 60%"
-            scale = 0.35
-            pos = (120, -53)
-            just = [ left top ]
-            rgba = [ 255 255 255 240 ]
-            z_priority = 207
-        }
-    endif
-
-    re_battle_update_hud player = 1
-    re_battle_update_hud player = 2
-    re_battle_update_cpu_hud
+    re_battle_create_meter player = 1
+    re_battle_create_meter player = 2
+    re_battle_update_meter player = 1
+    re_battle_update_meter player = 2
+    re_battle_update_cards player = 1
+    re_battle_update_cards player = 2
 endscript
 
-// -----------------------------------------------------------------------------
-// HUD: Actualizar barra visual de vida de la CPU
-// -----------------------------------------------------------------------------
-script re_battle_update_cpu_hud
-    if not ScreenElementExists id = re_battle_cpu_meter_bar
+script re_battle_create_meter player = 1
+    FormatText checksumname = cont "re_battle_rock_p%d" d = <player>
+    re_battle_rock_pos player = <player>
+    CreateScreenElement {
+        type = ContainerElement
+        parent = re_battle_hud_root
+        id = <cont>
+        pos = (<pos> - (96.0, 0.0))
+        just = [ left top ]
+        scale = 0.75
+        z_priority = 210
+    }
+    FormatText checksumname = bg_red "re_battle_rock_red_p%d" d = <player>
+    FormatText checksumname = bg_yellow "re_battle_rock_yellow_p%d" d = <player>
+    FormatText checksumname = bg_green "re_battle_rock_green_p%d" d = <player>
+    FormatText checksumname = l_red "re_battle_light_red_p%d" d = <player>
+    FormatText checksumname = l_yellow "re_battle_light_yellow_p%d" d = <player>
+    FormatText checksumname = l_green "re_battle_light_green_p%d" d = <player>
+    FormatText checksumname = needle "re_battle_needle_p%d" d = <player>
+    CreateScreenElement { type = SpriteElement parent = <cont> id = <bg_red> texture = hud_rock_bg_red dims = (256.0, 256.0) pos = (0.0, 0.0) just = [ left top ] z_priority = 214 alpha = 0.0 }
+    CreateScreenElement { type = SpriteElement parent = <cont> id = <bg_yellow> texture = hud_rock_bg_yellow dims = (256.0, 256.0) pos = (0.0, 0.0) just = [ left top ] z_priority = 215 alpha = 0.0 }
+    CreateScreenElement { type = SpriteElement parent = <cont> id = <bg_green> texture = hud_rock_bg_green dims = (256.0, 256.0) pos = (0.0, 0.0) just = [ left top ] z_priority = 216 alpha = 0.0 }
+    CreateScreenElement { type = SpriteElement parent = <cont> texture = hud_rock_lights_all dims = (256.0, 128.0) pos = (0.0, 0.0) just = [ left top ] z_priority = 217 }
+    CreateScreenElement { type = SpriteElement parent = <cont> id = <l_red> texture = hud_rock_lights_red dims = (128.0, 128.0) pos = (0.0, 0.0) just = [ left top ] z_priority = 218 alpha = 0.0 }
+    CreateScreenElement { type = SpriteElement parent = <cont> id = <l_yellow> texture = hud_rock_lights_yellow dims = (128.0, 128.0) pos = (128.0, 0.0) just = [ center top ] z_priority = 218 alpha = 0.0 }
+    CreateScreenElement { type = SpriteElement parent = <cont> id = <l_green> texture = hud_rock_lights_green dims = (128.0, 128.0) pos = (128.0, 0.0) just = [ left top ] z_priority = 218 alpha = 0.0 }
+    CreateScreenElement { type = SpriteElement parent = <cont> id = <needle> texture = hud_rock_needle dims = (16.0, 128.0) pos = (132.0, 165.0) just = [ 0.5 0.8 ] z_priority = 219 }
+    CreateScreenElement { type = SpriteElement parent = <cont> texture = hud_2p_battle_frame dims = (256.0, 256.0) pos = (0.0, 10.0) just = [ left top ] z_priority = 220 }
+    // nombre debajo del medidor
+    re_battle_is_cpu player = <player>
+    if (<cpu> = 1)
+        re_battle_cpu_label
+    else
+        FormatText textname = label "JUGADOR %d" d = <player>
+    endif
+    label_pos = (128.0, 236.0)
+    label_just = [ center top ]
+    status_pos = (128.0, 272.0)
+    if (<player> = 2)
+        label_pos = (250.0, 236.0)
+        label_just = [ right top ]
+        status_pos = (250.0, 272.0)
+    endif
+    CreateScreenElement {
+        type = TextElement
+        parent = <cont>
+        font = fontgrid_title_a1
+        text = <label>
+        scale = 0.5
+        pos = <label_pos>
+        just = <label_just>
+        rgba = [ 235 235 235 255 ]
+        z_priority = 221
+    }
+    // estado de los ataques que sufre (cuerda rota, whammy)
+    FormatText checksumname = status "re_battle_status_p%d" d = <player>
+    CreateScreenElement {
+        type = TextElement
+        parent = <cont>
+        id = <status>
+        font = fontgrid_title_a1
+        text = ""
+        scale = 0.45
+        pos = <status_pos>
+        just = <label_just>
+        rgba = [ 255 90 60 255 ]
+        z_priority = 221
+    }
+endscript
+
+script re_battle_cpu_label
+    switch ($re_battle_cpu_diff)
+        case 0
+            return label = "CPU - FACIL"
+        case 1
+            return label = "CPU - MEDIO"
+        case 2
+            return label = "CPU - DIFICIL"
+        default
+            return label = "CPU - EXPERTO"
+    endswitch
+endscript
+
+// aguja: vida 0 -> -60 grados, 2 -> +60; zonas de color con health_poor_medium / health_medium_good
+script re_battle_update_meter player = 1
+    FormatText checksumname = needle "re_battle_needle_p%d" d = <player>
+    if not ScreenElementExists id = <needle>
         return
     endif
-
-    h = ($re_battle_cpu_health)
-    if (<h> < 0)
-        h = 0
-    endif
-    if (<h> > 100)
-        h = 100
-    endif
-
-    // Ancho proporcional (maximo 186 pixels)
-    bar_w = ((<h> * 186) / 100)
-    if (<bar_w> < 2)
-        bar_w = 2
-    endif
-
-    bar_dims = (((1.0, 0.0) * <bar_w>) + (0.0, 14.0))
-
-    if (<h> > 50)
-        bar_rgba = [ 50 255 70 255 ]
-        FormatText textname = ht "ROCK: %d" d = <h>
-    elseif (<h> > 25)
-        bar_rgba = [ 255 220 30 255 ]
-        FormatText textname = ht "ALERTA: %d" d = <h>
+    re_battle_get_health player = <player>
+    angle = ((<health> - 1.0) * 60.0)
+    <needle> :SE_SetProps rot_angle = <angle> time = 0.1
+    red = 0.0
+    yellow = 0.0
+    green = 0.0
+    if (<health> < 0.6666)
+        red = 1.0
+    elseif (<health> < 1.3333)
+        yellow = 1.0
     else
-        bar_rgba = [ 255 40 40 255 ]
-        FormatText textname = ht "PELIGRO: %d" d = <h>
+        green = 1.0
     endif
+    FormatText checksumname = e "re_battle_rock_red_p%d" d = <player>
+    <e> :SE_SetProps alpha = <red>
+    FormatText checksumname = e "re_battle_light_red_p%d" d = <player>
+    <e> :SE_SetProps alpha = <red>
+    FormatText checksumname = e "re_battle_rock_yellow_p%d" d = <player>
+    <e> :SE_SetProps alpha = <yellow>
+    FormatText checksumname = e "re_battle_light_yellow_p%d" d = <player>
+    <e> :SE_SetProps alpha = <yellow>
+    FormatText checksumname = e "re_battle_rock_green_p%d" d = <player>
+    <e> :SE_SetProps alpha = <green>
+    FormatText checksumname = e "re_battle_light_green_p%d" d = <player>
+    <e> :SE_SetProps alpha = <green>
+endscript
 
-    re_battle_cpu_meter_bar :SE_SetProps dims = <bar_dims> rgba = <bar_rgba>
-    if ScreenElementExists id = re_battle_cpu_meter_txt
-        re_battle_cpu_meter_txt :SE_SetProps text = <ht>
+// hammer_rock_meter: el medidor de la victima da un golpe
+script re_battle_hammer_meter player = 1
+    SpawnScriptNow re_battle_hammer_meter_spawned params = { player = <player> }
+endscript
+
+script re_battle_hammer_meter_spawned player = 1
+    FormatText checksumname = cont "re_battle_rock_p%d" d = <player>
+    if not ScreenElementExists id = <cont>
+        return
+    endif
+    <cont> :SE_SetProps scale = 0.9 rot_angle = 6 time = 0.08
+    Wait 0.08 seconds
+    if ScreenElementExists id = <cont>
+        <cont> :SE_SetProps scale = 0.75 rot_angle = 0 time = 0.15
     endif
 endscript
 
-// -----------------------------------------------------------------------------
-// HUD: Actualizar slots visuales de un contendiente
-// -----------------------------------------------------------------------------
-script re_battle_update_hud player = 1
+script re_battle_card_fly player = 1 powerup = 1
     if not ScreenElementExists id = re_battle_hud_root
         return
     endif
+    // centro de los botones de la autopista en pantalla (1280x720): una autopista o dos
+    x = 640.0
+    if ($re_battle_vs_cpu = 0 or $re_battle_cpu_bot = 1)
+        if (<player> = 1)
+            x = 353.0
+        else
+            x = 913.0
+        endif
+    endif
+    start = (((1.0, 0.0) * <x>) + (0.0, 560.0))
+    re_battle_powerup_info powerup = <powerup>
+    re_battle_card_pos player = <player> slot = 0
+    CreateScreenElement {
+        type = SpriteElement
+        parent = re_battle_hud_root
+        texture = <card>
+        dims = (64.0, 64.0)
+        pos = <start>
+        just = [ center center ]
+        alpha = 0.5
+        scale = 1.6
+        z_priority = 245
+    }
+    fly = <id>
+    <fly> :SE_SetProps pos = <pos> alpha = 1.0 scale = 1.0 time = 0.45
+    Wait 0.45 seconds
+    if ScreenElementExists id = <fly>
+        DestroyScreenElement id = <fly>
+    endif
+    re_battle_update_cards player = <player>
+endscript
 
+// pila de cartas: se vuelve a dibujar entera
+script re_battle_update_cards player = 1 new_card = 0
+    if not ScreenElementExists id = re_battle_hud_root
+        return
+    endif
+    FormatText checksumname = cont "re_battle_cards_p%d" d = <player>
+    if ScreenElementExists id = <cont>
+        DestroyScreenElement id = <cont>
+    endif
+    CreateScreenElement {
+        type = ContainerElement
+        parent = re_battle_hud_root
+        id = <cont>
+        pos = (0.0, 0.0)
+        just = [ left top ]
+        z_priority = 230
+    }
+    re_battle_get_cards player = <player>
+    if (<count> = 0)
+        return
+    endif
+    // la de arriba (la ultima conseguida) va en la posicion grande
+    slot = 0
+    i = <count>
+    begin
+        switch <i>
+            case 3
+                p = <s2>
+            case 2
+                p = <s1>
+            default
+                p = <s0>
+        endswitch
+        re_battle_powerup_info powerup = <p>
+        re_battle_card_pos player = <player> slot = <slot>
+        dims = ((64.0, 64.0) * <scale>)
+        CreateScreenElement {
+            type = SpriteElement
+            parent = <cont>
+            texture = <card>
+            dims = <dims>
+            pos = <pos>
+            just = [ center center ]
+            z_priority = (240 - <slot>)
+        }
+        if (<slot> = 0 and <new_card> = 1)
+            // battlemode_ready: entra medio transparente y grande y se coloca en 0,3 s
+            <id> :SE_SetProps alpha = 0.5 scale = 1.6
+            <id> :SE_SetProps alpha = 1.0 scale = 1.0 time = 0.3
+        endif
+        slot = (<slot> + 1)
+        i = (<i> - 1)
+    repeat <count>
+endscript
+
+script re_battle_update_attack_icons player = 1
+    FormatText checksumname = status "re_battle_status_p%d" d = <player>
+    if not ScreenElementExists id = <status>
+        return
+    endif
     if (<player> = 1)
-        s0 = ($re_battle_p1_slot0)
-        s1 = ($re_battle_p1_slot1)
-        s2 = ($re_battle_p1_slot2)
-
-        // Slot 0
-        re_battle_get_powerup_info powerup = <s0>
-        if ScreenElementExists id = re_battle_slot_tag_p1_s0
-            re_battle_slot_tag_p1_s0 :SE_SetProps rgba = <color>
-        endif
-        if ScreenElementExists id = re_battle_slot_txt_p1_s0
-            re_battle_slot_txt_p1_s0 :SE_SetProps text = <short_tag> rgba = <color>
-        endif
-
-        // Slot 1
-        re_battle_get_powerup_info powerup = <s1>
-        if ScreenElementExists id = re_battle_slot_tag_p1_s1
-            re_battle_slot_tag_p1_s1 :SE_SetProps rgba = <color>
-        endif
-        if ScreenElementExists id = re_battle_slot_txt_p1_s1
-            re_battle_slot_txt_p1_s1 :SE_SetProps text = <short_tag> rgba = <color>
-        endif
-
-        // Slot 2
-        re_battle_get_powerup_info powerup = <s2>
-        if ScreenElementExists id = re_battle_slot_tag_p1_s2
-            re_battle_slot_tag_p1_s2 :SE_SetProps rgba = <color>
-        endif
-        if ScreenElementExists id = re_battle_slot_txt_p1_s2
-            re_battle_slot_txt_p1_s2 :SE_SetProps text = <short_tag> rgba = <color>
-        endif
+        whammy_left = ($re_battle_p1_whammy_left)
+        broken = ($re_battle_p1_broken)
+        broken_left = ($re_battle_p1_broken_left)
     else
-        s0 = ($re_battle_p2_slot0)
-        s1 = ($re_battle_p2_slot1)
-        s2 = ($re_battle_p2_slot2)
+        whammy_left = ($re_battle_p2_whammy_left)
+        broken = ($re_battle_p2_broken)
+        broken_left = ($re_battle_p2_broken_left)
+    endif
+    if (<whammy_left> > 0)
+        FormatText textname = t "WHAMMY x%d" d = <whammy_left>
+    elseif (<broken> >= 0)
+        FormatText textname = t "CUERDA ROTA x%d" d = <broken_left>
+    else
+        t = ""
+    endif
+    <status> :SE_SetProps text = <t>
+endscript
 
-        // Slot 0
-        re_battle_get_powerup_info powerup = <s0>
-        if ScreenElementExists id = re_battle_slot_tag_p2_s0
-            re_battle_slot_tag_p2_s0 :SE_SetProps rgba = <color>
-        endif
-        if ScreenElementExists id = re_battle_slot_txt_p2_s0
-            re_battle_slot_txt_p2_s0 :SE_SetProps text = <short_tag> rgba = <color>
-        endif
-
-        // Slot 1
-        re_battle_get_powerup_info powerup = <s1>
-        if ScreenElementExists id = re_battle_slot_tag_p2_s1
-            re_battle_slot_tag_p2_s1 :SE_SetProps rgba = <color>
-        endif
-        if ScreenElementExists id = re_battle_slot_txt_p2_s1
-            re_battle_slot_txt_p2_s1 :SE_SetProps text = <short_tag> rgba = <color>
-        endif
-
-        // Slot 2
-        re_battle_get_powerup_info powerup = <s2>
-        if ScreenElementExists id = re_battle_slot_tag_p2_s2
-            re_battle_slot_tag_p2_s2 :SE_SetProps rgba = <color>
-        endif
-        if ScreenElementExists id = re_battle_slot_txt_p2_s2
-            re_battle_slot_txt_p2_s2 :SE_SetProps text = <short_tag> rgba = <color>
+// animate_steal: la mano lleva la carta de un medidor al otro
+script re_battle_steal_hand from = 2 to = 1
+    if not ScreenElementExists id = re_battle_hud_root
+        return
+    endif
+    re_battle_card_pos player = <from> slot = 0
+    start = <pos>
+    re_battle_card_pos player = <to> slot = 0
+    CreateScreenElement {
+        type = SpriteElement
+        parent = re_battle_hud_root
+        texture = battle_hud_steal_hand_open
+        dims = (137.0, 157.0)
+        pos = <start>
+        just = [ center center ]
+        z_priority = 260
+    }
+    hand = <id>
+    Wait 0.25 seconds
+    if not ScreenElementExists id = <hand>
+        return
+    endif
+    <hand> :SE_SetProps texture = battle_hud_steal_hand
+    <hand> :SE_SetProps pos = <pos> time = 0.5
+    Wait 0.6 seconds
+    if ScreenElementExists id = <hand>
+        <hand> :SE_SetProps alpha = 0.0 time = 0.2
+        Wait 0.2 seconds
+        if ScreenElementExists id = <hand>
+            DestroyScreenElement id = <hand>
         endif
     endif
 endscript
 
-// -----------------------------------------------------------------------------
-// HUD: Limpiar interfaz al salir
-// -----------------------------------------------------------------------------
+// aviso grande en el centro (muerte subita, resultado)
+script re_battle_alert text = "" death = 0
+    if ScreenElementExists id = re_battle_alert_box
+        DestroyScreenElement id = re_battle_alert_box
+    endif
+    CreateScreenElement {
+        type = ContainerElement
+        parent = root_window
+        id = re_battle_alert_box
+        pos = (640.0, 200.0)
+        just = [ center center ]
+        z_priority = 300
+    }
+    if (<death> = 1)
+        CreateScreenElement {
+            type = SpriteElement
+            parent = re_battle_alert_box
+            texture = battle_alert_death
+            dims = (384.0, 192.0)
+            pos = (0.0, 0.0)
+            just = [ center center ]
+            z_priority = 301
+        }
+        CreateScreenElement {
+            type = SpriteElement
+            parent = re_battle_alert_box
+            texture = icon_attack_deth_128
+            dims = (96.0, 96.0)
+            pos = (0.0, -10.0)
+            just = [ center center ]
+            z_priority = 302
+        }
+    endif
+    CreateScreenElement {
+        type = TextElement
+        parent = re_battle_alert_box
+        font = fontgrid_title_a1
+        text = <text>
+        scale = 0.5
+        pos = (0.0, 80.0)
+        just = [ center center ]
+        rgba = [ 255 230 80 255 ]
+        z_priority = 303
+    }
+    SpawnScriptNow re_battle_alert_fade
+endscript
+
+script re_battle_alert_fade
+    Wait 3 seconds
+    if ScreenElementExists id = re_battle_alert_box
+        re_battle_alert_box :SE_SetProps alpha = 0.0 time = 0.5
+        Wait 0.5 seconds
+        if ScreenElementExists id = re_battle_alert_box
+            DestroyScreenElement id = re_battle_alert_box
+        endif
+    endif
+endscript
+
+// texto sobre la autopista del jugador
+script re_battle_highway_text player = 1 text = ""
+    FormatText checksumname = msg_id "re_battle_hw_msg_p%d" d = <player>
+    if ScreenElementExists id = <msg_id>
+        DestroyScreenElement id = <msg_id>
+    endif
+    if not ScreenElementExists id = re_battle_hud_root
+        return
+    endif
+    if (<player> = 1)
+        pos = (60.0, 322.0)
+        just = [ left top ]
+    else
+        pos = (1220.0, 322.0)
+        just = [ right top ]
+    endif
+    CreateScreenElement {
+        type = TextElement
+        parent = re_battle_hud_root
+        id = <msg_id>
+        font = fontgrid_title_a1
+        text = <text>
+        scale = 0.36
+        pos = <pos>
+        just = <just>
+        rgba = [ 255 255 255 235 ]
+        z_priority = 250
+    }
+    SpawnScriptNow re_battle_fade_text params = { id = <msg_id> }
+endscript
+
+script re_battle_fade_text id = none
+    Wait 1.6 seconds
+    if ScreenElementExists id = <id>
+        <id> :SE_SetProps alpha = 0.0 time = 0.4
+        Wait 0.4 seconds
+        if ScreenElementExists id = <id>
+            DestroyScreenElement id = <id>
+        endif
+    endif
+endscript
+
 script re_battle_destroy_hud
     if ScreenElementExists id = re_battle_hud_root
         DestroyScreenElement id = re_battle_hud_root
     endif
+    if ScreenElementExists id = re_battle_alert_box
+        DestroyScreenElement id = re_battle_alert_box
+    endif
+    if ScreenElementExists id = re_battle_hw_msg_p1
+        DestroyScreenElement id = re_battle_hw_msg_p1
+    endif
+    if ScreenElementExists id = re_battle_hw_msg_p2
+        DestroyScreenElement id = re_battle_hw_msg_p2
+    endif
 endscript
 
 // -----------------------------------------------------------------------------
-// Vigilante de vida y victoria en Modo Batalla
+// Inicio y fin
 // -----------------------------------------------------------------------------
-script re_battle_health_watcher
-    setscriptcannotpause
-    begin
-        if ($re_battle_active = 0)
-            return
-        endif
-        Wait 4 gameframes
-
-        // Deteccion de fallo en jugador 1
-        if ScreenElementExists id = song_failedp1
-            if ($re_battle_vs_cpu = 1)
-                if ($re_battle_human_player = 1)
-                    FormatText textname = win_msg "HAS SIDO DERROTADO POR LA CPU!"
-                    re_battle_create_on_highway_text player = 1 text = <win_msg>
-                else
-                    FormatText textname = win_msg "HAS DERROTADO A LA CPU! VICTORIA!"
-                    re_battle_create_on_highway_text player = 2 text = <win_msg>
-                endif
-            else
-                FormatText textname = win_msg "JUGADOR 2 GANA LA BATALLA!"
-                re_battle_create_on_highway_text player = 2 text = <win_msg>
-            endif
-            re_battle_eliminate_player player = 1
-            return
-        endif
-
-        // Deteccion de fallo en jugador 2
-        if ScreenElementExists id = song_failedp2
-            if ($re_battle_vs_cpu = 1)
-                if ($re_battle_human_player = 2)
-                    FormatText textname = win_msg "HAS SIDO DERROTADO POR LA CPU!"
-                    re_battle_create_on_highway_text player = 2 text = <win_msg>
-                else
-                    FormatText textname = win_msg "HAS DERROTADO A LA CPU! VICTORIA!"
-                    re_battle_create_on_highway_text player = 1 text = <win_msg>
-                endif
-            else
-                FormatText textname = win_msg "JUGADOR 1 GANA LA BATALLA!"
-                re_battle_create_on_highway_text player = 1 text = <win_msg>
-            endif
-            re_battle_eliminate_player player = 2
-            return
-        endif
-    repeat
-endscript
-
-// -----------------------------------------------------------------------------
-// Inicio de partida de batalla
-// -----------------------------------------------------------------------------
-script re_battle_init_game
-    Change re_battle_active = 1
-    Change re_battle_sudden_death = 0
-
-    // Deteccion de jugadores: si hay 1 solo jugador o ninguno -> activar VS CPU
-    getnumplayersingame
-    if (<num_players> <= 1)
-        Change re_battle_vs_cpu = 1
-        if (<num_players> = 1)
-            GetFirstPlayer
-            Change re_battle_human_player = <player>
-            if (<player> = 1)
-                Change re_battle_cpu_player = 2
-            else
-                Change re_battle_cpu_player = 1
-            endif
+script re_battle_load_pak
+    if ($re_battle_pak = 0)
+        if LoadPak "pak/re_gh3_batalla.pak" heap = heap_global_pak
+            Change re_battle_pak = 1
         else
-            // Sin jugadores en la sala: P1 humano por defecto, P2 CPU
-            Change re_battle_human_player = 1
-            Change re_battle_cpu_player = 2
+            Change re_battle_pak = 2
+        endif
+    endif
+endscript
+
+script re_battle_setup_cpu
+    Change re_battle_cpu_bot = 0
+    GetNumPlayersInGame
+    // la CPU ya preparada en el lobby (jugador 2 bot)
+    if (<num_players> = 2)
+        GetPlayerInfo 2 bot_play
+        if (<bot_play> = 1)
+            SetPlayerInfo 2 bot_show_debug_widget = 0
+            Change re_battle_cpu_bot = 1
+        endif
+        return
+    endif
+    if (<num_players> != 1)
+        return
+    endif
+    GetFirstPlayer
+    if (<player> != 1)
+        return
+    endif
+    GetPlayerInfo 1 part
+    GetPlayerInfo 1 difficulty
+    GetPlayerInfo 1 controller
+    cpu_ctrl = 1
+    if (<controller> = 1)
+        cpu_ctrl = 2
+    endif
+    SetPlayerInfo 2 part = <part>
+    SetPlayerInfo 2 difficulty = <difficulty>
+    SetPlayerInfo 2 controller = <cpu_ctrl>
+    SetPlayerInfo 2 band = 1
+    SetPlayerInfo 2 in_game = 1
+    // siempre un rockero de serie (Johnny Napalm, de GH3): uno al azar podia ser un personaje importado
+    // pesado y cerrar el juego al cargarlo (sub_826F7390)
+    get_savegame_from_controller controller = <controller>
+    SetPlayerInfo 2 character_savegame = <savegame>
+    SetPlayerInfo 2 character_id = GH_Rocker_Johnny
+    BotPlayOn player = 2
+    SetPlayerInfo 2 bot_show_debug_widget = 0
+    SetPlayerInfo 2 bot_hit_percent = 1.0
+    destroyBotDebugWidget player = 2
+    Change re_battle_cpu_bot = 1
+endscript
+
+script re_battle_remove_cpu
+    if ($re_battle_cpu_bot = 0)
+        return
+    endif
+    Change re_battle_cpu_bot = 0
+    BotPlayOff player = 2
+    SetPlayerInfo 2 in_game = 0
+endscript
+
+script re_battle_init_game
+    re_battle_load_pak
+    Change re_battle_over = 0
+    Change re_battle_sudden_death = 0
+    Change re_battle_health_p1 = 1.0
+    Change re_battle_health_p2 = 1.0
+    re_battle_set_cards player = 1 count = 0
+    re_battle_set_cards player = 2 count = 0
+    Change re_battle_p1_last = 0
+    Change re_battle_p2_last = 0
+    Change re_battle_p1_diffup = 0
+    Change re_battle_p2_diffup = 0
+    Change re_battle_p1_lefty = 0
+    Change re_battle_p2_lefty = 0
+    Change re_battle_p1_broken_left = 0
+    Change re_battle_p2_broken_left = 0
+    Change re_battle_cpu_recent_miss = 0
+    Change re_battle_cpu_next_fire = 0
+    Change re_battle_cpu_next_card = 30000
+    Change re_battle_ctrl_p1 = -1
+    Change re_battle_ctrl_p2 = -1
+    re_battle_clear_effects player = 1
+    re_battle_clear_effects player = 2
+
+    // 1 jugador: contra la CPU (jugador 2 bot si se pudo crear; si no, una CPU sin autopista)
+    GetNumPlayersInGame
+    if ($re_battle_cpu_bot = 1)
+        Change re_battle_vs_cpu = 1
+        Change re_battle_human_player = 1
+        Change re_battle_cpu_player = 2
+        re_battle_diff_index player = 1
+        Change re_battle_cpu_diff = <idx>
+    elseif (<num_players> <= 1)
+        Change re_battle_vs_cpu = 1
+        Change re_battle_human_player = 1
+        Change re_battle_cpu_player = 2
+        if (<num_players> = 0)
             SetPlayerInfo 1 in_game = 1
             SetPlayerInfo 1 band = 1
         endif
+        // la CPU toca en la dificultad del jugador
+        re_battle_diff_index player = 1
+        Change re_battle_cpu_diff = <idx>
     else
         Change re_battle_vs_cpu = 0
         Change re_battle_human_player = 1
         Change re_battle_cpu_player = 2
     endif
-
-    // Detectar dificultad del jugador humano para asignarsela a la CPU
-    if ($re_battle_vs_cpu = 1)
-        getplayerinfo ($re_battle_human_player) difficulty
-        switch <difficulty>
-            case easy
-                Change re_battle_cpu_diff = 0
-            case medium
-                Change re_battle_cpu_diff = 1
-            case hard
-                Change re_battle_cpu_diff = 2
-            case expert
-                Change re_battle_cpu_diff = 3
-            default
-                Change re_battle_cpu_diff = 3
-        endswitch
+    // con bot_play el mando del jugador es el del bot: get_actual_controller da el real
+    get_actual_controller player = 1
+    Change re_battle_ctrl_p1 = <controller>
+    if ($re_battle_vs_cpu = 0)
+        get_actual_controller player = 2
+        Change re_battle_ctrl_p2 = <controller>
     endif
-
-    // Reiniciar inventarios
-    Change re_battle_p1_slot0 = 0
-    Change re_battle_p1_slot1 = 0
-    Change re_battle_p1_slot2 = 0
-    Change re_battle_p2_slot0 = 0
-    Change re_battle_p2_slot1 = 0
-    Change re_battle_p2_slot2 = 0
-
-    // Reiniciar estados
-    Change re_battle_p1_lefty = 0
-    Change re_battle_p2_lefty = 0
-    Change re_battle_p1_diff = 0
-    Change re_battle_p2_diff = 0
-    Change re_battle_p1_broken = -1
-    Change re_battle_p2_broken = -1
-
-    // Reiniciar CPU
-    Change re_battle_cpu_health = 60
-    Change re_battle_cpu_progress = 0
-    Change re_battle_cpu_attack_delay = 0
-    Change re_battle_cpu_stun_ticks = 0
-    Change re_battle_cpu_broken_fret = -1
-    Change re_battle_cpu_whammy_ticks = 0
+    Change re_battle_active = 1
 endscript
 
-// -----------------------------------------------------------------------------
-// Iniciar gameplay de batalla cuando la pista y el scroller ya estan listos
-// -----------------------------------------------------------------------------
+script re_battle_kill_scripts
+    KillSpawnedScript name = re_battle_cpu_loop
+    KillSpawnedScript name = re_battle_song_watcher
+    KillSpawnedScript name = re_battle_cpu_phrase
+    KillSpawnedScript name = re_battle_cpu_repair
+    KillSpawnedScript name = re_battle_repair_string
+    KillSpawnedScript name = re_battle_repair_whammy
+    KillSpawnedScript name = re_battle_death_drain
+    KillSpawnedScript name = re_battle_difficulty_up
+    KillSpawnedScript name = re_battle_lefty
+    KillSpawnedScript name = re_battle_steal_hand
+    KillSpawnedScript name = re_battle_finish
+    KillSpawnedScript name = re_battle_input_loop
+    KillSpawnedScript name = re_battle_amp_overload
+    KillSpawnedScript name = re_battle_sway_highway
+    KillSpawnedScript name = re_battle_card_fly
+    KillSpawnedScript name = re_battle_set_difficulty
+endscript
+
+// al empezar (o reiniciar) cada cancion de batalla
 script re_battle_start_song
-    if ($re_battle_active = 1)
-        return
-    endif
-    setscriptcannotpause
-    startrendering
-    PopDisableRendering context = going_into_songlist type = unchecked
-    KillSpawnedScript name = show_static_loading_screen_spawned
-    if ScreenElementExists id = loading_screen_container
-        DestroyScreenElement id = loading_screen_container
-    endif
-    destroy_loading_screen
-    Change g_in_loading_screen = 0
-    Change songtime_paused = 0
     Change re_dbg_mark = 401
-    Wait 2 gameframes
-    Change re_dbg_mark = 402
+    re_battle_kill_scripts
     re_battle_init_game
-    Change re_dbg_mark = 403
+    Change re_dbg_mark = 402
+    if ($re_battle_cpu_bot = 1)
+        SetPlayerInfo 2 bot_show_debug_widget = 0
+        SetPlayerInfo 2 bot_hit_percent = 1.0
+        destroyBotDebugWidget player = 2
+    endif
     re_battle_create_hud
+    Change re_dbg_mark = 403
+    SpawnScriptNow re_battle_song_watcher
+    SpawnScriptNow re_battle_input_loop
+    if ($re_battle_vs_cpu = 1)
+        SpawnScriptNow re_battle_cpu_loop
+    endif
     Change re_dbg_mark = 404
-    if ($re_battle_vs_cpu = 1)
-        re_battle_get_cpu_diff_info
-        FormatText textname = start_msg "MODO BATALLA VS %s ACTIVADO!" s = <diff_tag>
-        re_battle_create_on_highway_text player = ($re_battle_human_player) text = <start_msg>
-    else
-        FormatText textname = start_msg "MODO BATALLA ACTIVADO!"
-        re_battle_create_on_highway_text player = 1 text = <start_msg>
-        re_battle_create_on_highway_text player = 2 text = <start_msg>
-    endif
-    Change re_dbg_mark = 405
-    SpawnScriptNow re_battle_health_watcher
-    if ($re_battle_vs_cpu = 1)
-        SpawnScriptNow re_battle_cpu_ai_loop
-    endif
-    Change re_dbg_mark = 406
-    startrendering
-    PopDisableRendering context = going_into_songlist type = unchecked
-    Change songtime_paused = 0
-    destroy_loading_screen
-    if ScreenElementExists id = loading_screen_container
-        DestroyScreenElement id = loading_screen_container
-    endif
 endscript
 
-// -----------------------------------------------------------------------------
-// Fin de partida de batalla
-// -----------------------------------------------------------------------------
 script re_battle_end_game
+    re_battle_kill_scripts
+    if ($re_battle_active = 1)
+        re_battle_clear_effects player = 1
+        re_battle_clear_effects player = 2
+    endif
     Change re_battle_active = 0
-    KillSpawnedScript name = re_battle_start_song
-    KillSpawnedScript name = re_battle_health_watcher
-    KillSpawnedScript name = re_battle_cpu_ai_loop
-    KillSpawnedScript name = re_battle_cpu_repair_string
-    KillSpawnedScript name = re_battle_diff_timer
-    KillSpawnedScript name = re_battle_lefty_timer
-    KillSpawnedScript name = re_battle_broken_string_timer
-    KillSpawnedScript name = re_battle_whammy_timer
-    KillSpawnedScript name = re_battle_overload_timer
-    KillSpawnedScript name = re_battle_lightning_shake
+    Change re_battle_mask_p1 = 0
+    Change re_battle_mask_p2 = 0
     re_battle_destroy_hud
 endscript
 
-// =============================================================================
-// HOOKS AL MOTOR DE WARRIORS OF ROCK
-// =============================================================================
 
-// Hook 1: Al completar frase de Star Power -> otorgar poder de batalla
-script re_off_GuitarEvent_StarSequenceBonus
-    if ($competitive_rules = battle)
-        // Auto-deteccion del puerto del jugador humano al recibir notas
-        if ($re_battle_human_player != <player>)
-            if (<player> = 1)
-                Change re_battle_human_player = 1
-                Change re_battle_cpu_player = 2
-            elseif (<player> = 2)
-                Change re_battle_human_player = 2
-                Change re_battle_cpu_player = 1
-            endif
+// =============================================================================
+// Enganches al motor de Warriors of Rock
+// ('battle' es una regla del modo competitivo que registra qb_bridge.cpp copiando la de faceoff)
+// =============================================================================
+hook update_game_rule_box is_game_rule_playable game_rules_choose_rule_set GuitarEvent_StarSequenceBonus star_power_activate competitive_main_enter competitive_main_exit band_lobby_check_continue_private_competitive band_lobby_satisfy_min_players band_lobby_continue_vs band_lobby_start_public_matchmaking songlist_continue ui_create_play_song_spawned competitive_song_started GuitarEvent_HitNotes GuitarEvent_MissedNote
+
+// nota acertada / fallada: vida de batalla
+script GuitarEvent_HitNotes
+    re_orig_GuitarEvent_HitNotes <...>
+    if ($re_battle_active = 1)
+        re_battle_player_note player = <player> good = 1
+    endif
+endscript
+
+script GuitarEvent_MissedNote extended_miss = 0
+    re_orig_GuitarEvent_MissedNote <...>
+    if ($re_battle_active = 1)
+        if (<extended_miss> = 0)
+            re_battle_player_note player = <player> good = 0
         endif
-        re_battle_award_powerup player = <player>
+    endif
+endscript
+
+// frase de Star Power completada: carta de ataque (en vez de Star Power)
+script GuitarEvent_StarSequenceBonus
+    if ($re_battle_active = 1)
+        re_battle_is_cpu player = <player>
+        if (<cpu> = 1)
+            SpawnScriptNow re_battle_cpu_phrase
+        else
+            re_battle_award player = <player>
+        endif
         return
     endif
     re_orig_GuitarEvent_StarSequenceBonus <...>
 endscript
 
-// Hook 2: Al activar Star Power (tilt / boton) -> disparar ataque al rival
-script re_off_star_power_activate
-    if ($competitive_rules = battle)
-        re_battle_trigger_powerup player = <player>
+// Star Power (inclinar o boton): lanzar la carta de arriba
+script star_power_activate
+    if ($re_battle_active = 1)
+        re_battle_fire player = <player>
         return
     endif
     re_orig_star_power_activate <...>
 endscript
 
-// Hook 3: Entrada al modo competitivo
-script re_off_competitive_main_enter
+script competitive_main_enter
     re_orig_competitive_main_enter <...>
     if ($competitive_rules = battle)
-        re_battle_init_game
+        re_battle_load_pak
     endif
 endscript
 
-// Hook 4: Salida del modo competitivo
-script re_off_competitive_main_exit
+script competitive_main_exit
     if ($competitive_rules = battle)
         re_battle_end_game
+        re_battle_remove_cpu
     endif
     re_orig_competitive_main_exit <...>
 endscript
 
-// Hook 5: Comprobacion de si el modo de batalla se puede jugar en el lobby
-script re_off_is_game_rule_playable
+// el modo batalla se puede jugar con un jugador (contra la CPU)
+script is_game_rule_playable
     if (<game_rule> = battle)
         return game_rule_playable = 1
     endif
@@ -1508,11 +1999,10 @@ script re_off_is_game_rule_playable
     return game_rule_playable = <game_rule_playable>
 endscript
 
-// Hook 6: Descripcion e interfaz del modo en la lista de reglas del lobby
-script re_off_update_game_rule_box
+script update_game_rule_box
     if (<rules> = battle or $competitive_rules = battle)
-        FormatText textname = title "MODO BATALLA (VS CPU / PVP)"
-        FormatText textname = desc "Batalla estilo Guitar Hero! Toca secuencias de notas para conseguir ataques y desatar el caos sobre tu rival hasta derrotarlo. Si juegas en solitario, te enfrentas a la CPU!"
+        title = "MODO BATALLA"
+        desc = "La batalla de Guitar Hero III: las frases de Star Power dan ataques que se lanzan inclinando la guitarra. Gana quien deje sin vida al rival. Con un solo jugador, contra la CPU."
         if GotParam rule_box_id
             if ScreenElementExists id = <rule_box_id>
                 <rule_box_id> :SE_SetProps {
@@ -1534,16 +2024,15 @@ script re_off_update_game_rule_box
     re_orig_update_game_rule_box <...>
 endscript
 
-// Hook 7: Seleccionar el modo de batalla
-script re_off_game_rules_choose_rule_set
+script game_rules_choose_rule_set
     if (<rules> = battle or <rule_set> = battle)
         Change competitive_rules = battle
     endif
     re_orig_game_rules_choose_rule_set <...>
 endscript
 
-// Hook 8: Permitir continuar en el lobby competitivo privado con 1 jugador
-script re_off_band_lobby_check_continue_private_competitive
+// lobby privado con 1 jugador
+script band_lobby_check_continue_private_competitive
     GetNumPlayersInGame
     if (<num_players> <= 1)
         return true
@@ -1559,8 +2048,7 @@ script re_off_band_lobby_check_continue_private_competitive
     return false
 endscript
 
-// Hook 9: Satisfacer minimo de jugadores para Modo Competitivo con 1 jugador
-script re_off_band_lobby_satisfy_min_players team = 0 game_rule = faceoff
+script band_lobby_satisfy_min_players team = 0 game_rule = faceoff
     if ($competitive_rules = battle or <game_rule> = battle)
         return true
     endif
@@ -1568,16 +2056,14 @@ script re_off_band_lobby_satisfy_min_players team = 0 game_rule = faceoff
     if (<num_players> <= 1)
         return true
     endif
-    // es una condicion: hay que devolver lo que responde el original (sin esto el juego creia estar en
-    // red y se cerraba en la demo y al elegir rockero, AV en sub_823990F0)
     if re_orig_band_lobby_satisfy_min_players <...>
         return true
     endif
     return false
 endscript
 
-// Hook 10: Continuar directamente a la seleccion de canciones en Modo Batalla / Solo vs CPU sin matchmaking
-script re_off_band_lobby_continue_vs
+// con 1 jugador o en batalla: a la lista de canciones sin buscar partida
+script band_lobby_continue_vs
     GetNumPlayersInGame
     if (<num_players> <= 1 or $competitive_rules = battle or <rules> = battle)
         Change is_network_game = 0
@@ -1602,8 +2088,7 @@ script re_off_band_lobby_continue_vs
     re_orig_band_lobby_continue_vs <...>
 endscript
 
-// Hook 11: Prevenir que el lobby busque partidas publicas online y se congele cargando infinitamente
-script re_off_band_lobby_start_public_matchmaking
+script band_lobby_start_public_matchmaking
     GetNumPlayersInGame
     if (<num_players> <= 1 or $competitive_rules = battle or <rules> = battle)
         Change is_network_game = 0
@@ -1615,38 +2100,7 @@ script re_off_band_lobby_start_public_matchmaking
     re_orig_band_lobby_start_public_matchmaking <...>
 endscript
 
-// Hook 12: Desactivar modo internet cuando se juega en Batalla / VS para evitar bloqueos online
-// InInternetMode e InNetGame son funciones del motor (cfunc), no scripts: envolverlas con un script
-// cerraba el juego al elegir rockero (AV en sub_823990F0). Ya no se envuelven.
-script re_unused_InInternetMode
-    if ($competitive_rules = battle or $g_lobby_state = vs)
-        return false
-    endif
-    // es una condicion: hay que devolver lo que responde el original (sin esto el juego creia estar en
-    // red y se cerraba en la demo y al elegir rockero, AV en sub_823990F0)
-    if re_orig_InInternetMode <...>
-        return true
-    endif
-    return false
-endscript
-
-// Hook 13: Desactivar juego en red en Batalla / VS local
-// InNetGame e InNetGame son funciones del motor (cfunc), no scripts: envolverlas con un script
-// cerraba el juego al elegir rockero (AV en sub_823990F0). Ya no se envuelven.
-script re_unused_InNetGame
-    if ($competitive_rules = battle or $g_lobby_state = vs)
-        return false
-    endif
-    // es una condicion: hay que devolver lo que responde el original (sin esto el juego creia estar en
-    // red y se cerraba en la demo y al elegir rockero, AV en sub_823990F0)
-    if re_orig_InNetGame <...>
-        return true
-    endif
-    return false
-endscript
-
-// Hook 14: Evitar que songlist intente sincronizar online y congelar en cuenta regresiva
-script re_off_songlist_continue
+script songlist_continue
     if ($competitive_rules = battle or $g_lobby_state = vs)
         Change is_network_game = 0
         Change g_lobby_net_state = local
@@ -1655,21 +2109,22 @@ script re_off_songlist_continue
     re_orig_songlist_continue <...>
 endscript
 
-// Hook 15: Iniciar la cancion y highway en Modo Batalla / Competitivo offline
-script re_off_ui_create_play_song_spawned
-    Change is_network_game = 0
-    Change g_lobby_net_state = local
-    Change net_ready_to_start = 1
-    startrendering
-    PopDisableRendering context = going_into_songlist type = unchecked
-    GetNumPlayersInGame
-    if (<num_players> <= 0)
-        SetPlayerInfo 1 in_game = 1
-        SetPlayerInfo 1 band = 1
-    endif
+// arranque de la cancion de batalla sin red
+script ui_create_play_song_spawned
     gamemode_gettype
-    if (<type> = competitive or $competitive_rules = battle or $g_lobby_state = vs)
+    if (<type> = competitive and $competitive_rules = battle)
+        Change is_network_game = 0
+        Change g_lobby_net_state = local
+        Change net_ready_to_start = 1
+        startrendering
+        PopDisableRendering context = going_into_songlist type = unchecked
+        GetNumPlayersInGame
+        if (<num_players> <= 0)
+            SetPlayerInfo 1 in_game = 1
+            SetPlayerInfo 1 band = 1
+        endif
         Change re_dbg_mark = 301
+        re_battle_setup_cpu
         Playlist_GetCurrentSong
         UpdateBandsPlayerList
         setup_instrument_stored_part
@@ -1692,9 +2147,9 @@ script re_off_ui_create_play_song_spawned
     re_orig_ui_create_play_song_spawned <...>
 endscript
 
-// Hook 16: Interceptar inicio de cancion competitivo para evitar herramientas de 2 jugadores y arrancar Batalla
-script re_off_competitive_song_started
-    if ($competitive_rules = battle or $g_lobby_state = vs)
+// las herramientas de 2 jugadores del competitivo no van con la CPU: la batalla lleva las suyas
+script competitive_song_started
+    if ($competitive_rules = battle)
         Change re_dbg_mark = 501
         SpawnScriptNow re_battle_start_song
         return

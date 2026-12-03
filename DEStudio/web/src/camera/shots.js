@@ -18,6 +18,7 @@ import { poseTrack, shotPriority, shotTrack, trackActive } from '../timeline/lay
 import { buildEdfx } from './edfx.js';
 import { activeFx, shakeOf } from '../viewport/fx.js';
 import { easeValue } from '../keyframes/easing.js';
+import { camPose } from '../viewport/propanim.js';
 
 export const shots = () => (S.proj.shots ||= []);
 let nextId = 1;
@@ -105,7 +106,14 @@ export function keyPose(s, t) {
 }
 
 // pose en el mundo (para el monitor)
+// s.preset 'prop': la toma muestra una camara colocada en la escena (s.cam = id del objeto), con su animacion
+export const camOfShot = s => (s?.preset === 'prop' ? (S.proj?.props || []).find(p => p.id === s.cam && p.kind === 'camera') : null);
+export const shotLabel = s => (s.preset === 'prop' ? 'Camara: ' + (camOfShot(s)?.name || '(borrada)') : PRESETS[s.preset]?.label || s.preset);
 export function worldPose(s, t) {
+  if (s.preset === 'prop') {
+    const c = camOfShot(s);
+    if (c) { const P = camPose(c, t); return { ...P, u: Math.min(1, Math.max(0, (t - s.t) / Math.max(1, s.dur))) }; }
+  }
   if (s.preset === 'keys' && s.keys?.length) return keyPose(s, t);
   const L = localPose(s, t), nq = nodeQuat(s.role);
   return { p: L.pos.clone().applyQuaternion(nq).add(nodePos(s.role)), q: nq.clone().multiply(L.q), fov: L.fov, u: L.u };

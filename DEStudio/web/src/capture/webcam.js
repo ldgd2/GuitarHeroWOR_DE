@@ -2,17 +2,27 @@
 // con la GPU del PC (WebGL) y a la velocidad de la camara (30-60 fotogramas por segundo).
 // Produce los mismos mensajes que la app del movil y los mete por el mismo camino (onCapMsg), asi que la grabacion,
 // la vista previa en el personaje y la exportacion al juego son las mismas para las dos fuentes.
-//   modos: 'body' (cuerpo), 'head' (cabeza y rostro), 'face' (rostro con detalle)
+//   modos: 'body' (cuerpo), 'head' (cabeza y rostro), 'face' (rostro con detalle), 'full' (cuerpo, manos y rostro a la vez)
 // Archivos: el motor WASM va con el editor (dist/mediapipe, copiado de @mediapipe/tasks-vision al compilar) y los
 // modelos .task los sirve el editor (/api/mp/model: los de la app si ya estan descargados; si no, se descargan una vez).
 import { FaceLandmarker, FilesetResolver, HandLandmarker, PoseLandmarker } from '@mediapipe/tasks-vision';
 import { emit } from '../core/state.js';
 import { CAP, onCapMsg } from './capture.js';
+import { geoPoints } from './faceGeo.js';
+import { faceMatQuat, HeadTracker, poseHeadQuat } from './headTrack.js';
 
 export const CAM = {
-  on: false, starting: false, mode: 'head', deviceId: '', precise: false, mirror: true, smooth: 0.5, hands: true,
+  on: false, starting: false, mode: 'full', deviceId: '', precise: true, mirror: true, smooth: 0.35, hands: true,
   devices: [], fps: 0, dev: '', error: '', video: null, overlay: null, last: null, size: '', perm: 'unknown', asking: false,
+  // camaras extra solo para la cara (otros angulos): ids elegidos y su estado en marcha
+  extraIds: loadExtraIds(), extras: [],
 };
+function loadExtraIds() { try { return JSON.parse(localStorage.getItem('destudio.camExtras') || '[]'); } catch { return []; } }
+export function setExtraIds(ids) {
+  CAM.extraIds = ids;
+  try { localStorage.setItem('destudio.camExtras', JSON.stringify(ids)); } catch { /* sin almacenamiento */ }
+  if (CAM.on) startWebcam(); else changed();
+}
 const changed = () => emit('capture');
 
 // ---- filtro One Euro (igual que el del movil): quita temblor en reposo sin retrasar los gestos rapidos ----
@@ -73,12 +83,21 @@ export async function askPermission() {
   CAM.asking = false; changed();
 }
 
+// fuentes: DroidCam (el telefono como camara: la app en el movil + DroidCam Client en el PC) y la camara virtual de
+// OBS salen como camaras normales; se marcan para reconocerlas en la lista
+export function sourceKind(label = '') {
+  if (/droid ?cam/i.test(label)) return 'droidcam';
+  if (/obs/i.test(label)) return 'obs';
+  if (/iriun|camo|epoccam|ivcam/i.test(label)) return 'phone';
+  return 'cam';
+}
+export const SOURCE_ES = { droidcam: 'DroidCam (telefono)', obs: 'OBS (camara virtual)', phone: 'Telefono', cam: 'Camara' };
 export async function listCameras() {
   try {
     const devs = await navigator.mediaDevices.enumerateDevices();
     const vids = devs.filter(d => d.kind === 'videoinput');
     if (vids.some(d => d.label)) CAM.perm = 'granted';
-    CAM.devices = vids.filter(d => d.deviceId).map((d, i) => ({ id: d.deviceId, label: d.label || `Camara ${i + 1}` }));
+    CAM.devices = vids.filter(d => d.deviceId).map((d, i) => ({ id: d.deviceId, label: d.label || `Camara ${i + 1}`, kind: sourceKind(d.label) }));
     if (!CAM.devices.some(d => d.id === CAM.deviceId)) CAM.deviceId = CAM.devices[0]?.id || '';
     if (CAM.perm === 'granted' && !vids.length) CAM.error = ERR({ name: 'NotFoundError' });
   } catch (e) {
@@ -108,12 +127,40 @@ export function ensureVideo() {
 export const parkVideo = () => { const v = CAM.video, park = document.getElementById('camPark'); if (v && park && v.parentElement !== park) park.appendChild(v); };
 
 // ---- MediaPipe ----
-let fileset = null, face = null, pose = null, hand = null, handBank = null, stream = null, loop = 0, bank = null, bodyBank = null, lastQ = null, lastTs = 0;
+let geoBank = null, rootBank = null;
+let fileset = null, face = null, pose = null, hand = null, handBank = null, stream = null, loop = 0, bank = null, bodyBank = null, lastTs = 0;
+// seguimiento de la cabeza de cada camara (cara; sin cara, puntos del cuerpo: ver headTrack.js)
+const unit = () => ({ tracker: new HeadTracker(), qBank: new Bank(3.0, 0.8), qLast: null, pose: null, posePending: null });
+let mainUnit = unit();
+const wantHead = () => CAM.mode === 'head';
+// puntos del cuerpo para la cabeza (modelo ligero, se crea la primera vez que hace falta)
+function headPoseWorld(u, video, ts) {
+  if (!u.pose) {
+    if (!u.posePending) u.posePending = create('headpose').then(p => { u.pose = p; }).catch(() => { u.posePending = null; });
+    return null;
+  }
+  try { return u.pose.detectForVideo(video, ts).worldLandmarks?.[0] || null; } catch { return null; }
+}
+// giro de la cabeza de una camara en este fotograma -> {q, w, src} filtrado, o null
+function headOf(u, video, ts, res, hasFace, poseWorld) {
+  const mat = hasFace ? res?.facialTransformationMatrixes?.[0]?.data : null;
+  const fm = mat ? faceMatQuat(mat) : null;
+  // el cuerpo: siempre sin cara; con cara, uno de cada 4 (para el ancla y para aprender los ejes)
+  const pw = poseWorld !== undefined ? poseWorld : (!fm || frames % 4 === 0 ? headPoseWorld(u, video, ts) : null);
+  const h = u.tracker.update(ts, fm?.q || null, fm?.front || 0, pw ? poseHeadQuat(pw) : null);
+  if (!h) return null;
+  const q = h.q.slice();
+  if (u.qLast && q[0] * u.qLast[0] + q[1] * u.qLast[1] + q[2] * u.qLast[2] + q[3] * u.qLast[3] < 0) for (let i = 0; i < 4; i++) q[i] = -q[i];
+  for (let i = 0; i < 4; i++) q[i] = u.qBank.filter('q' + i, q[i], ts);
+  const n = Math.hypot(...q) || 1;
+  u.qLast = q.map(x => x / n);
+  return { q: u.qLast.map(x => Math.round(x * 10000) / 10000), w: h.w, src: h.src };
+}
 const MODELS = { face: 'face_landmarker.task', body: 'pose_landmarker_full.task', bodyHeavy: 'pose_landmarker_heavy.task', hand: 'hand_landmarker.task' };
 
 async function create(kind) {
   fileset ||= await FilesetResolver.forVisionTasks(new URL('./mediapipe', location.href).href.replace(/\/$/, ''));
-  const model = `/api/mp/model?name=${kind === 'face' ? MODELS.face : kind === 'hand' ? MODELS.hand : CAM.precise ? MODELS.bodyHeavy : MODELS.body}`;
+  const model = `/api/mp/model?name=${kind === 'face' ? MODELS.face : kind === 'hand' ? MODELS.hand : kind === 'headpose' ? MODELS.body : CAM.precise ? MODELS.bodyHeavy : MODELS.body}`;
   const make = delegate => (kind === 'hand'
     ? HandLandmarker.createFromOptions(fileset, {
       baseOptions: { modelAssetPath: model, delegate }, runningMode: 'VIDEO', numHands: 2,
@@ -122,14 +169,16 @@ async function create(kind) {
     : kind === 'face'
     ? FaceLandmarker.createFromOptions(fileset, {
       baseOptions: { modelAssetPath: model, delegate }, runningMode: 'VIDEO', numFaces: 1,
-      minFaceDetectionConfidence: 0.4, minFacePresenceConfidence: 0.4, minTrackingConfidence: 0.4,
+      // umbrales bajos: que siga la cara mirando abajo o de lado (lo que se pierda lo cubre el cuerpo)
+      minFaceDetectionConfidence: 0.3, minFacePresenceConfidence: 0.3, minTrackingConfidence: 0.3,
       outputFaceBlendshapes: true, outputFacialTransformationMatrixes: true,
     })
     : PoseLandmarker.createFromOptions(fileset, {
       baseOptions: { modelAssetPath: model, delegate }, runningMode: 'VIDEO', numPoses: 1,
       minPoseDetectionConfidence: 0.4, minPosePresenceConfidence: 0.4, minTrackingConfidence: 0.4,
     }));
-  try { const r = await make('GPU'); CAM.dev = 'GPU'; return r; } catch { const r = await make('CPU'); CAM.dev = 'CPU'; return r; }
+  const dev = CAM.dev;
+  try { const r = await make('GPU'); CAM.dev = dev === 'CPU' ? 'CPU' : 'GPU'; return r; } catch { const r = await make('CPU'); CAM.dev = 'CPU'; return r; }
 }
 
 export async function startWebcam(opts = {}) {
@@ -137,10 +186,11 @@ export async function startWebcam(opts = {}) {
   stopWebcam(false);
   CAM.starting = true; CAM.error = ''; changed();
   try {
-    const hi = CAM.precise || CAM.mode === 'face';
+    // precision alta: 1080p (la cara sale con mas pixeles aunque la camara este lejos); si no, 720p
+    const hi = CAM.precise || CAM.mode === 'face' || CAM.mode === 'full';
     stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: {
       deviceId: CAM.deviceId ? { exact: CAM.deviceId } : undefined,
-      width: { ideal: hi ? 1280 : 960 }, height: { ideal: hi ? 720 : 540 }, frameRate: { ideal: 60 },
+      width: { ideal: hi ? 1920 : 1280 }, height: { ideal: hi ? 1080 : 720 }, frameRate: { ideal: 60 },
     } });
     const v = ensureVideo();
     v.muted = true; v.playsInline = true; v.srcObject = stream;
@@ -149,14 +199,18 @@ export async function startWebcam(opts = {}) {
     if (CAM.perm !== 'granted' || !CAM.devices.length) { CAM.perm = 'granted'; listCameras(); }
     const st = stream.getVideoTracks()[0].getSettings();
     CAM.size = `${st.width}x${st.height} a ${Math.round(st.frameRate || 0)}/s`;
-    const kind = CAM.mode === 'body' ? 'body' : 'face';
-    if (kind === 'face') face = await create('face');
-    else {
+    const withBody = CAM.mode === 'body' || CAM.mode === 'full';
+    if (!withBody || CAM.mode === 'full') face = await create('face');
+    if (withBody) {
+      const dev = CAM.dev;
       pose = await create('body');
-      if (CAM.hands) { const dev = CAM.dev; try { hand = await create('hand'); } catch (e) { hand = null; CAM.error = `Sin manos (el cuerpo sigue): ${e?.message || e}`; } CAM.dev = dev; }
+      if (CAM.hands || CAM.mode === 'full') { try { hand = await create('hand'); } catch (e) { hand = null; CAM.error = `Sin manos (el cuerpo sigue): ${e?.message || e}`; } }
+      CAM.dev = dev === 'CPU' || CAM.dev === 'CPU' ? 'CPU' : 'GPU';
     }
-    const mc = 3.5 - 2.8 * CAM.smooth;   // mas suavizado = corte mas bajo en reposo
-    bank = new Bank(2.0, 0.6); bodyBank = new Bank(mc * 0.5, 0.8); handBank = new Bank(mc * 0.8, 1.2); lastQ = null;
+    // filtros en vivo mas ligeros que antes: al parar, la toma se limpia entera sin retraso (capture/clean.js)
+    const mc = 4.5 - 3.2 * CAM.smooth;   // mas suavizado = corte mas bajo en reposo
+    bank = new Bank(3.0, 0.8); geoBank = new Bank(2.5, 0.05); rootBank = new Bank(1.2, 2); bodyBank = new Bank(mc * 0.5, 0.8); handBank = new Bank(mc * 0.8, 1.2); mainUnit = unit();
+    if (CAM.mode !== 'body') await startExtras();
     CAM.on = true; CAM.starting = false;
     CAP.pcOn = true;
     onCapMsg({ type: 'capmode', mode: CAM.mode, src: 'pc' });
@@ -175,6 +229,8 @@ export function stopWebcam(notify = true) {
   if (CAM.video?.cancelVideoFrameCallback && CAM.vfc) CAM.video.cancelVideoFrameCallback(CAM.vfc);
   stream?.getTracks().forEach(t => t.stop()); stream = null;
   face?.close(); face = null; pose?.close(); pose = null; hand?.close(); hand = null;
+  mainUnit.pose?.close(); mainUnit = unit();
+  stopExtras();
   const was = CAM.on; CAM.on = false; CAM.fps = 0; CAM.last = null;
   if (notify && was) onCapMsg({ type: 'capmode', mode: null, src: 'pc' });
   CAP.pcOn = false;
@@ -202,20 +258,89 @@ function run() {
 }
 
 const r3 = v => Math.round(v * 1000) / 1000;
+// ---- camaras extra (solo cara): cada una con su video, su detector y su filtro; mas angulos = cada lado de la cara
+// medido por la camara que lo ve de frente (la fusion esta en capture.js con faceGeo.sideWeights) ----
+async function startExtras() {
+  CAM.extras = [];
+  const ids = CAM.extraIds.filter(id => id && id !== CAM.deviceId && CAM.devices.some(d => d.id === id));
+  const dev = CAM.dev, park = document.getElementById('camPark');
+  for (const id of ids) {
+    const label = CAM.devices.find(d => d.id === id)?.label || 'Camara extra';
+    const ex = { id, label, video: null, stream: null, face: null, bank: new Bank(2.5, 0.05), bsBank: new Bank(3.0, 0.8), t: -1, gp: null, bs: null, pts: null, ok: false, err: '', u: unit(), head: null };
+    try {
+      // 720p: varias camaras USB a 1080p a la vez suelen no caber en el ancho de banda del puerto
+      ex.stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { deviceId: { exact: id }, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 60 } } });
+      const v = document.createElement('video'); v.muted = true; v.playsInline = true; v.srcObject = ex.stream;
+      park?.appendChild(v); await v.play(); ex.video = v;
+      ex.face = await create('face');
+    } catch (e) {
+      ex.err = e?.name ? ERR(e) : String(e?.message || e);
+      ex.stream?.getTracks().forEach(t => t.stop()); ex.video?.remove(); ex.stream = null; ex.video = null;
+    }
+    CAM.extras.push(ex);
+  }
+  CAM.dev = dev === 'CPU' || CAM.dev === 'CPU' ? 'CPU' : CAM.dev;
+}
+function stopExtras() {
+  for (const ex of CAM.extras) { ex.face?.close(); ex.u.pose?.close(); ex.stream?.getTracks().forEach(t => t.stop()); ex.video?.remove(); }
+  CAM.extras = [];
+}
+// lo de cada camara extra en este momento: [{id, gp, bs}] (null si no ve la cara)
+function detectExtras(ts) {
+  if (!CAM.extras.length) return null;
+  return CAM.extras.map(ex => {
+    const v = ex.video;
+    if (!ex.face || !v || v.readyState < 2) return null;
+    if (v.currentTime !== ex.t) {
+      ex.t = v.currentTime;
+      try {
+        const r = ex.face.detectForVideo(v, ts);
+        const shapes = r.faceBlendshapes?.[0]?.categories, lms = r.faceLandmarks?.[0];
+        const gp = lms ? geoPoints(lms, v.videoWidth, v.videoHeight) : null;
+        if (shapes && gp) {
+          ex.bs = {};
+          for (const c of shapes) if (c.categoryName !== '_neutral') ex.bs[c.categoryName] = r3(Math.min(1, Math.max(0, ex.bsBank.filter(c.categoryName, c.score, ts))));
+          ex.gp = gp.map((x, i) => Math.round(ex.bank.filter(i, x, ts) * 100) / 100);
+          ex.ok = true; ex.at = ts;
+        } else { ex.ok = false; ex.gp = null; ex.bs = null; }
+        ex.head = wantHead() ? headOf(ex.u, v, ts, r, ex.ok) : null;
+        if (ex.head) ex.headAt = ts;
+      } catch (e) { ex.ok = false; ex.err = String(e?.message || e); }
+    }
+    const face = ex.ok && ts - ex.at < 150, head = ex.head && ts - ex.headAt < 150 ? ex.head : null;
+    if (!face && !head) return null;
+    return { id: ex.id, gp: face ? ex.gp : null, bs: face ? ex.bs : null, q: head?.q || null, qw: head?.w || 0, src: head?.src || null };
+  });
+}
+
 function detect(ts) {
   const v = CAM.video;
+  let faceBs = null, facePts = null, faceGp = null;
+  const extra = detectExtras(ts);
   if (face) {
     const r = face.detectForVideo(v, ts);
     const shapes = r.faceBlendshapes?.[0]?.categories, lms = r.faceLandmarks?.[0];
-    if (!shapes || !lms) { send({ ok: false }); CAM.last = null; return; }
-    const bs = {};
-    for (const c of shapes) if (c.categoryName !== '_neutral') bs[c.categoryName] = r3(Math.min(1, Math.max(0, bank.filter(c.categoryName, c.score, ts))));
-    const m = { ok: true, bs };
-    const mat = r.facialTransformationMatrixes?.[0]?.data;
-    if (CAM.mode === 'head' && mat) m.q = headQuat(mat, ts);
-    CAM.last = { kind: 'face', pts: lms };
-    send(m);
-  } else if (pose) {
+    if (shapes && lms) {
+      faceBs = {};
+      for (const c of shapes) if (c.categoryName !== '_neutral') faceBs[c.categoryName] = r3(Math.min(1, Math.max(0, bank.filter(c.categoryName, c.score, ts))));
+      facePts = lms;
+      // puntos de la malla para los huesos de la cara (en pixeles; filtro ligero, la toma se limpia al parar)
+      const gp = geoPoints(lms, v.videoWidth, v.videoHeight);
+      if (gp) faceGp = gp.map((x, i) => Math.round(geoBank.filter(i, x, ts) * 100) / 100);
+    }
+    if (!pose) {
+      // cabeza: de la cara o, si no se ve, de los puntos del cuerpo (no se pierde al mirar abajo o de perfil)
+      const head = wantHead() ? headOf(mainUnit, v, ts, r, !!faceBs) : null;
+      CAM.headSrc = head?.src || '';
+      const anyFace = !!faceBs || !!extra?.some(e => e?.bs), anyHead = !!head || !!extra?.some(e => e?.q);
+      if (!anyFace && !anyHead) { send({ ok: false }); CAM.last = null; return; }
+      const m = { ok: true, bs: faceBs, gp: faceGp, ex: extra, lost: !anyFace };
+      if (head) { m.q = head.q; m.qw = head.w; }
+      CAM.last = faceBs ? { kind: 'face', pts: lms } : null;
+      send(m);
+    }
+  }
+  if (pose) {
     const r = pose.detectForVideo(v, ts);
     const w = r.worldLandmarks?.[0], n2 = r.landmarks?.[0];
     if (!w || w.length < 33) { send({ ok: false }); CAM.last = null; return; }
@@ -225,6 +350,12 @@ function detect(ts) {
       lm.push(r3(bodyBank.filter('x' + i, w[i].x, ts)), r3(bodyBank.filter('y' + i, w[i].y, ts)), r3(bodyBank.filter('z' + i, w[i].z, ts)), Math.round(vis * 100) / 100);
     }
     const m = { ok: true, lm };
+    if (faceBs) { m.bs = faceBs; m.gp = faceGp; m.ex = extra; }
+    // desplazamiento por el escenario: centro de las caderas y ancho de hombros en la imagen
+    if (n2?.[23] && n2?.[24] && n2?.[11] && n2?.[12]) {
+      const sw = Math.hypot((n2[11].x - n2[12].x) * v.videoWidth, (n2[11].y - n2[12].y) * v.videoHeight) / v.videoWidth;
+      m.root = [r3(rootBank.filter('x', (n2[23].x + n2[24].x) / 2, ts)), r3(rootBank.filter('y', (n2[23].y + n2[24].y) / 2, ts)), r3(rootBank.filter('w', sw, ts))];
+    }
     // manos: se asignan al lado del cuerpo por cercania a cada muneca en la imagen (no por la etiqueta de MediaPipe,
     // que depende de si la imagen esta en espejo)
     let handPts = null;
@@ -246,28 +377,12 @@ function detect(ts) {
         }
       }
     }
-    CAM.last = { kind: 'body', pts: n2, hands: handPts };
+    CAM.last = { kind: 'body', pts: n2, hands: handPts, face: facePts };
     send(m);
   }
   drawOverlay();
 }
 const send = m => onCapMsg({ type: 'cap', mode: CAM.mode, src: 'pc', ...m });
-
-// matriz 4x4 por columnas (cara canonica -> camara) -> cuaternion filtrado y con signo continuo (como en el movil)
-function headQuat(m, t) {
-  const col = (c) => { const x = m[c * 4], y = m[c * 4 + 1], z = m[c * 4 + 2], s = Math.hypot(x, y, z) || 1; return [x / s, y / s, z / s]; };
-  const [a, d, g] = col(0), [b, e, h] = col(1), [c, f, k] = col(2);
-  const q = [0, 0, 0, 1], tr = a + e + k;
-  if (tr > 0) { const s = Math.sqrt(tr + 1) * 2; q[3] = 0.25 * s; q[0] = (h - f) / s; q[1] = (c - g) / s; q[2] = (d - b) / s; }
-  else if (a > e && a > k) { const s = Math.sqrt(1 + a - e - k) * 2; q[3] = (h - f) / s; q[0] = 0.25 * s; q[1] = (b + d) / s; q[2] = (c + g) / s; }
-  else if (e > k) { const s = Math.sqrt(1 + e - a - k) * 2; q[3] = (c - g) / s; q[0] = (b + d) / s; q[1] = 0.25 * s; q[2] = (f + h) / s; }
-  else { const s = Math.sqrt(1 + k - a - e) * 2; q[3] = (d - b) / s; q[0] = (c + g) / s; q[1] = (f + h) / s; q[2] = 0.25 * s; }
-  if (lastQ && lastQ[0] * q[0] + lastQ[1] * q[1] + lastQ[2] * q[2] + lastQ[3] * q[3] < 0) for (let i = 0; i < 4; i++) q[i] = -q[i];
-  for (let i = 0; i < 4; i++) q[i] = bank.filter('q' + i, q[i], t);
-  const n = Math.hypot(...q) || 1;
-  lastQ = q.map(x => x / n);
-  return lastQ.map(x => Math.round(x * 10000) / 10000);
-}
 
 // ---- dibujo de lo detectado sobre el video del panel ----
 const FACE_RINGS = [[10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288, 397, 365, 379, 378, 400, 377, 152, 148, 176, 149, 150, 136, 172, 58, 132, 93, 234, 127, 162, 21, 54, 103, 67, 109],
@@ -297,6 +412,10 @@ function drawOverlay() {
     g.strokeStyle = 'rgba(110,190,255,.95)';
     for (const h of L.hands || []) for (const ch of [[0, 1, 2, 3, 4], [0, 5, 6, 7, 8], [5, 9, 10, 11, 12], [9, 13, 14, 15, 16], [13, 17, 18, 19, 20], [0, 17]]) {
       g.beginPath(); ch.forEach((i, k) => (k ? g.lineTo(X(h[i]), Y(h[i])) : g.moveTo(X(h[i]), Y(h[i])))); g.stroke();
+    }
+    if (L.face) {
+      g.strokeStyle = 'rgba(227,160,67,.8)'; g.lineWidth = 1;
+      for (const ring of FACE_RINGS) { g.beginPath(); ring.forEach((i, k) => { const p = L.face[i]; if (p) (k ? g.lineTo(X(p), Y(p)) : g.moveTo(X(p), Y(p))); }); g.closePath(); g.stroke(); }
     }
   }
 }

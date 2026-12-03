@@ -1,6 +1,7 @@
 // Linea de tiempo: grupos desplegables (animados con anime.js) con subpistas. Cada subpista tiene su cabecera
 // (nombre editable, activar/ocultar, bloquear, menu) y su carril con bloques arrastrables. Las pistas de audio
 // dibujan la forma de onda; la de compases, las notas. Ver timeline/layout.js para los tipos de pista.
+import { editGameCuts } from '../../camera/gamecams.js';
 import anime from 'animejs';
 import { changed, dropUndo, emit, fmt, pushUndo, S } from '../../core/state.js';
 import { GROUP_GAP, GROUP_H, HEAD, TRACK_H, trackItems } from '../../timeline/lanes.js';
@@ -189,6 +190,7 @@ function openAnim(e, it) {
   const s = it.sel; if (!s) return;
   if (s.type === 'shot') { const o = shotOf(s); if (o) { e.stopPropagation(); kfOpen(o); } }
   else if (s.type === 'pose') { const o = layerOf(s); if (o) { e.stopPropagation(); kfOpenPose(o); } }
+  else if (s.type === 'cam') { e.stopPropagation(); editGameCuts([s]); }
 }
 
 function TrackRow({ tr, g, groups, W, onItemDown, t0, t1 }) {
@@ -296,9 +298,16 @@ export function Timeline() {
   });
 
   const local = e => { const r = root.current.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+  // la ultima pista de captura donde se hizo clic: ahi van las tomas que se peguen (Ctrl+V)
+  const notePasteLane = e => {
+    const row = e.target.closest?.('.trk'); if (!row) return;
+    const tr = layout().groups.flatMap(g => g.tracks).find(t => t.id === row.dataset.track);
+    if (tr?.cap && tr.role) S.pasteLane = { cap: tr.cap, role: tr.role };
+  };
   const onItemDown = (e, it, tr) => {
     if (e.button !== 0) return;
     e.stopPropagation();
+    notePasteLane(e);
     if (!it.sel) return;
     // Ctrl o Mayus: anadir o quitar de la seleccion (sin arrastrar)
     if (e.ctrlKey || e.metaKey || e.shiftKey) { toggleSel(it.sel); return; }
@@ -319,6 +328,7 @@ export function Timeline() {
   const onDown = e => {
     if (!P || e.button !== 0) return;
     const [x, y] = local(e); if (x < HEAD) return;
+    notePasteLane(e);
     // Mayus o Ctrl + arrastrar en una zona vacia: seleccion por recuadro (en varias pistas a la vez)
     if (e.shiftKey || e.ctrlKey || e.metaKey) {
       drag.current = { box: true, x0: e.clientX, y0: e.clientY, add: true, base: selList() };
@@ -342,7 +352,7 @@ export function Timeline() {
     if (Math.abs(x - d.x0) > 2) d.moved = true;
     // arrastrar en vertical a otra subpista del mismo tipo (tomas, efectos, objetos, retoques); solo un elemento
     const row = !d.items && document.elementFromPoint(e.clientX, e.clientY)?.closest('.trk');
-    if (row && row.dataset.kind === d.kind && ['shots', 'fx', 'props', 'pose'].includes(d.kind)) {
+    if (row && row.dataset.kind === d.kind && ['shots', 'fx', 'props', 'pose'].includes(d.kind) && d.sel.type !== 'defloop') {
       const obj = d.sel.type === 'shot' ? shotOf(d.sel) : d.sel.type === 'fx' ? fxOf(d.sel) : d.sel.type === 'pose' ? layerOf(d.sel) : propOf(d.sel);
       if (obj && obj.track !== row.dataset.track) {
         obj.track = row.dataset.track; d.moved = true;

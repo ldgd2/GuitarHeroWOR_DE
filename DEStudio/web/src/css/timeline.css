@@ -120,3 +120,5 @@ button.icon { width: 28px; padding: 0; justify-content: center; }
 .tlMarquee { display: none; position: absolute; z-index: 20; pointer-events: none; background: rgba(126,166,224,.12); border: 1px solid var(--accent2); border-radius: 2px; }
 /* retoques de pose */
 .it.pose { background: repeating-linear-gradient(135deg, var(--c) 0 6px, color-mix(in srgb, var(--c) 80%, #000) 6px 12px); }
+.it.cap { background: linear-gradient(180deg, var(--c), color-mix(in srgb, var(--c) 70%, #000)); border-left: 3px solid #e2e8f0; }
+.it.ghost { background: repeating-linear-gradient(90deg, color-mix(in srgb, var(--c) 45%, transparent) 0 10px, transparent 10px 14px); border: 1px dashed var(--c); font-style: italic; }

@@ -8,6 +8,7 @@ import { loadVenue } from '../viewport/venue.js';
 import { ask, confirmBox, dialog, toast } from './overlay.js';
 import { materialize } from '../camera/shots.js';
 import { materializeCapture } from '../capture/export.js';
+import { hasCapture } from '../capture/capture.js';
 import { materializePoses } from '../rig/poseExport.js';
 
 // Lo que esta abierto en el editor de animacion es una copia: guardar y compilar la pasan antes al proyecto (antes
@@ -85,8 +86,10 @@ export async function build() {
     const { proj, warnings, edfx, shots: n, skipped } = await materialize(S.proj);
     if (kf) warnings.unshift('La animacion abierta en el editor de keyframes se ha aplicado antes de compilar.');
     if (skipped) warnings.push(`${skipped} toma(s) estan en escenas apagadas (ojo tachado en la pista) y no se exportan.`);
+    warnings.push(...(edfx.warns || []));
+    if (edfx.real) toast(`Convirtiendo ${edfx.real} objeto(s) 3D en modelos del juego...`);
     // captura del movil: caras (Band_PlayFacialAnim) y cuerpos (clips) en el formato del juego
-    if (proj.capture?.face?.frames?.length || proj.capture?.body?.frames?.length) toast('Generando las animaciones capturadas...');
+    if (hasCapture(proj)) toast('Generando las animaciones capturadas...');
     const capRes = await materializeCapture(proj, warnings);
     // retoques de pose de los musicos: se hornea la pose final a clips del juego
     if ((S.proj.poseLayers || []).some(L => L.keys?.length)) toast('Horneando los retoques de pose...');
@@ -107,6 +110,7 @@ export async function build() {
       ${capRes.body ? `<p>Cuerpo: ${capRes.body} clip(s) con la animacion capturada.</p>` : ''}
       ${r.edfx ? `<p>Para re-wor (<code>${esc(r.edfx)}</code>): ${edfx.fx} efecto(s) de imagen, ${edfx.props} objeto(s)/texto(s) en ${edfx.shots} toma(s), ${edfx.sync} eventos de sincronia.</p>
         <p class="note">Estos los dibuja re-wor encima del juego (el juego original no los conoce). Los filtros de color (B/N, sepia...) son aproximados.</p>` : ''}
+      ${r.studio?.models ? `<p>Modelos reales: ${r.studio.objects} objeto(s) 3D convertidos en ${r.studio.models} modelo(s) del juego dentro del PAK (${r.studio.pak_mb} MB); aparecen, se mueven y desaparecen a su tiempo.</p>` : ''}
       ${edfx.pyro ? `<p>${edfx.pyro} disparo(s) de pirotecnia nativa (nota 78 de luces) a partir de las columnas de fuego.</p>` : ''}
       <h3>Validacion</h3>${bad.length ? `<ul>${bad.map(c => `<li class="${c.level === 'error' ? 'err' : 'warn'}">${esc(c.text)}</li>`).join('')}</ul>` : '<p class="okc">Sin errores ni avisos.</p>'}`);
   } catch (err) { toast(err.message, 'err', 6000); }

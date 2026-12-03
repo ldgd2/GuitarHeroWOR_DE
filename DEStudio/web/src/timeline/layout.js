@@ -24,6 +24,8 @@ export const FIRE_NOTES = [78];
 export function defaultLayout() {
   const role = r => ({ id: 'g_' + r, name: ROLE_ES[r], icon: 'user', color: ROLE_COLOR[r], open: true, tracks: [
     { id: 'pose_' + r, kind: 'pose', role: r, name: 'Retoques de pose' },
+    { id: 'capb_' + r, kind: 'cap', cap: 'body', role: r, name: 'Captura · cuerpo' },
+    { id: 'capf_' + r, kind: 'cap', cap: 'face', role: r, name: 'Captura · rostro y cabeza' },
     { id: 'clip_' + r, kind: 'clip', role: r, name: 'Clips (animacion + camara)' },
     { id: 'loop_' + r, kind: 'loop', role: r, name: 'Bucles de animacion' }] });
   return { v: 2, groups: [
@@ -68,6 +70,17 @@ export function layout() {
       g?.tracks.unshift({ id: 'pose_' + r, kind: 'pose', role: r, name: 'Retoques de pose' });
     }
     P.layout.pose = 1;
+  }
+  // y las de captura (cuerpo / rostro), debajo de los retoques
+  if (!P.layout.cap) {
+    for (const r of ['guitarist', 'vocalist', 'bassist', 'drummer']) {
+      const g = P.layout.groups.find(x => x.tracks.some(t => t.kind === 'pose' && t.role === r)); if (!g) continue;
+      const at = g.tracks.findIndex(t => t.kind === 'pose' && t.role === r) + 1;
+      for (const [cap, name] of [['face', 'Captura · rostro y cabeza'], ['body', 'Captura · cuerpo']])
+        if (!g.tracks.some(t => t.kind === 'cap' && t.cap === cap && t.role === r))
+          g.tracks.splice(at, 0, { id: `cap${cap[0]}_${r}`, kind: 'cap', cap, role: r, name });
+    }
+    P.layout.cap = 1;
   }
   return P.layout;
 }
