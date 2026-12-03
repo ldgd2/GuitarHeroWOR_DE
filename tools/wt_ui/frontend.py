@@ -249,7 +249,7 @@ def generate_index(screens: list[tuple[str, str]]) -> str:
     return "\n".join(q)
 
 
-def build_dir(frontend: Path) -> dict[str, bytes]:
+def build_dir(frontend: Path, prefijo: str = "wt", propios: tuple[str, ...] = ()) -> dict[str, bytes]:
     """frontend/*.txt -> qb/frontend_<pantalla>.qb.xen por pantalla + qb/frontend__indice.qb.xen.
     Lanza FrontendError si un archivo esta mal o un submenu apunta a una pantalla que no existe."""
     if not frontend.is_dir():
@@ -277,6 +277,10 @@ def build_dir(frontend: Path) -> dict[str, bytes]:
             raise FrontendError(f"pantalla {s}: padre = {parent}, pero no hay ninguna pantalla con ese nombre")
     sources["qb/frontend__indice.qb.xen"] = ("indice", generate_index(screens))
     for rel, (fname, q) in sources.items():
+        if prefijo != "wt":             # nombres del tema (ver piezas.prefija_texto)
+            for n in sorted(propios, key=len, reverse=True):
+                q = re.sub(rf"\b{re.escape(n)}\b", f"{prefijo}_{n}", q, flags=re.I)
+            q = re.sub(r"\b(re_)?wt_(?=\w)", lambda m: f"{m[1] or ''}{prefijo}_", q)
         try:
             data, _ = qbc.compile_source(q, Path(rel).name.replace(".qb.xen", ".q"))
         except qbc.QbcError as ex:

@@ -15,6 +15,8 @@ hook ui_create_band_lobby ui_destroy_band_lobby band_lobby_play_viewport_camera 
 hook band_lobby_submenu_change_focus band_lobby_scroll_submenu ui_init_character_selection
 
 script re_wt_lobby_camera
+    KillSpawnedScript name = re_wt_cam_arrive
+    Change re_wt_cam_at = none
     KillCamAnim name = modelview_view_cam
     KillCamAnim name = menu_view_cam
     PlayIGCCam {

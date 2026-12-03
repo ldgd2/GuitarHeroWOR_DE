@@ -5,6 +5,7 @@
 # leather_strips_title. Su menu principal no usa la pantalla del escenario de World Tour (fondo en video).
 nombre = "Guitar Hero: Van Halen"
 tema = "GH_VanHalen"
+prefijo = "ghvh"
 hereda = "world_tour"
 reconocer = ["z_frankenstrat", "z_paris", "z_rome", "z_starwood", "z_wikker"]
 

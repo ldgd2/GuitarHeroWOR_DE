@@ -22,6 +22,7 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <map>
 #include <mutex>
 #include <shared_mutex>
 #include <string>
@@ -43,6 +44,10 @@ struct ModInfo {
   std::string description;
   std::string type = "other";  // skin | music | song | highway | character | ui | other
   std::string exclusive;       // mod.toml: exclusivo. De cada grupo solo puede haber un mod activo (p. ej. "interfaz")
+  // Tema de interfaz por partes (mod.toml: [interfaz]). Se usa solo lo elegido en [visual] (Options > Visual).
+  std::string ui_name;                          // nombre que se ve en el menu
+  std::vector<std::string> ui_parts;            // "menus", "hud", "setlist"; vacio = mod normal
+  std::map<std::string, std::string> ui_files;  // archivo (minusculas, con /) -> "comun", "hud" o "setlist"
   bool enabled = true;
   bool has_manifest = false;
   size_t file_count = 0;
@@ -51,6 +56,9 @@ struct ModInfo {
   size_t added = 0;            // archivos que no existen en el juego base
   uint64_t hits = 0;           // archivos nuevos servidos en esta sesion
   std::filesystem::path path;
+
+  // Si este archivo del mod (ruta relativa a su carpeta) se carga. Lo que el tema no reparte va con "menus".
+  bool Uses(const std::string& rel) const;
 };
 
 struct InjectedFile {

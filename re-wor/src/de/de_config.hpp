@@ -209,8 +209,15 @@ struct BandConfig {
   std::string guitarist = "GH_Rocker_Johnny";
 };
 
+// Seccion [visual] (Options > Visual): de que tema de interfaz sale cada parte. Nombre de la carpeta en mods/ui; vacio =
+// Warriors of Rock. Requiere reiniciar: los archivos y scripts de los temas entran al arrancar.
+struct VisualConfig {
+  std::string menus, hud, setlist;
+};
+
 struct Config {
   GameConfig game;
+  VisualConfig visual;
   InputConfig input;
   PerfConfig perf;
   GraphicsConfig graphics;

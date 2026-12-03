@@ -316,6 +316,10 @@ def crowd_billboards(zone: str) -> set[int]:
 HIDE_TEMPLATES = {0x379BED00}
 
 
+# Publico dibujado: siluetas en una textura animada por cuadros, no el render del publico 2D.
+PAINTED_CROWD = {0xF76185AD}
+
+
 def hidden_at_start(pak: bytes) -> set[int]:
     """Sectores de nodos LevelGeometry sin CreatedAtStart en los NodeArray de la zona. En WT no se ven hasta que
     un script los crea (las pantallas del escenario de cada estado del lightshow, z_newyork_g_TK_screen_*, los
@@ -364,11 +368,14 @@ def prepare_zone(pak: bytes, zone: str = "") -> tuple[bytes, int]:
             if detect(data) == "wt":
                 conv[full] = wt_to_wor(data)
         off += 32
-    hide |= hidden_at_start(d)
     # los materiales pueden estar en otra escena del pak que la malla que los usa
     mat_tpl = {}
     for data in conv.values():
         mat_tpl.update({c: tpl for c, tpl, _ in materials(data, layout(data))})
+    # el publico pintado en su propia textura si se ve bien (z_soundcheck, el menu de World Tour)
+    for data in conv.values():
+        hide -= sectors_using_templates(data, mat_tpl, PAINTED_CROWD)
+    hide |= hidden_at_start(d)
     for data in conv.values():
         hide |= sectors_using_templates(data, mat_tpl, HIDE_TEMPLATES)
     conv = {full: blank_sectors(data, hide)[0] for full, data in conv.items()}

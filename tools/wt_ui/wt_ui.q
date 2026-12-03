@@ -70,24 +70,6 @@ script re_wt_load_soundcheck loadingscreen = 0
     Change re_dbg_mark = 915
 endscript
 
-// camara del menu de WT (menu_transitions.txt de WT: PlayIGCCam menu_view_cam en bg_viewport, misma posicion que
-// z_soundcheck_cameras). play_cameracut no la pone: dejaba la camara de WoR mirando al suelo (2026-12-01).
-script re_wt_menu_camera
-    Change re_wt_cam_target = principal
-    KillCamAnim name = menu_view_cam
-    PlayIGCCam {
-        id = cs_view_cam_id
-        name = menu_view_cam
-        viewport = bg_viewport
-        LockTo = world
-        Pos = @camaras.principal.pos@
-        Quat = @camaras.principal.giro@
-        FOV = 72.0
-        Play_hold = 1
-        interrupt_current
-    }
-endscript
-
 // Camaras de los menus de WT (menu_cameras.txt: ui_mainmenu/options/game_mode/downloads_camera). Los submenus de
 // WT se dibujan en la espalda de un rockero del escenario y la camara se acerca a el (0.35 s, como
 // menu_camera_control_script de WT con ccam_domorph). Las pantallas eligen camara con `camara =` en su .txt.
@@ -104,11 +86,44 @@ script re_wt_cam_params cam = principal
     return pos = @camaras.principal.pos@ quat = @camaras.principal.giro@
 endscript
 
-// cambia la camara del menu a una de WT. Con ccam_domorph (deslizar, como WT) la vista de opciones salia volcada
-// y al volver a la zona de WoR el juego se cerro (2026-12-01): ahora es un corte con PlayIGCCam.
-script re_wt_cam_apply cam = principal
+// Cambia la camara del menu. Si ya hay una nuestra puesta, se desliza hasta la nueva en 0,35 s con el fondo
+// desenfocandose y el texto entra al llegar (menu_camera_control_script y ui_options_camera de WT); si no, corta.
+name re_wt_cam_at = none         // camara nuestra puesta ahora (none: la tiene WoR o el escenario es nuevo)
+name re_wt_cam_from = none       // de donde salio el ultimo movimiento (para repetirlo si WoR pone la suya encima)
+float re_wt_cam_time = 0.35
+
+script re_wt_cam_apply cam = principal again = 0
+    if (<again> = 1)
+        from = $re_wt_cam_from
+    else
+        from = $re_wt_cam_at
+    endif
+    if (<from> = none)
+        from = <cam>
+    endif
+    Change re_wt_cam_from = <from>
+    Change re_wt_cam_at = <cam>
     re_wt_cam_params cam = <cam>
+    to_pos = <pos>
+    to_quat = <quat>
+    re_wt_cam_params cam = <from>
+    KillSpawnedScript name = re_wt_cam_arrive
     KillCamAnim name = menu_view_cam
+    if (<from> = <cam>)
+        PlayIGCCam {
+            id = cs_view_cam_id
+            name = menu_view_cam
+            viewport = bg_viewport
+            LockTo = world
+            Pos = <to_pos>
+            Quat = <to_quat>
+            FOV = 72.0
+            Play_hold = 1
+            interrupt_current
+        }
+        re_wt_cam_blur cam = <cam>
+        return
+    endif
     PlayIGCCam {
         id = cs_view_cam_id
         name = menu_view_cam
@@ -119,7 +134,57 @@ script re_wt_cam_apply cam = principal
         FOV = 72.0
         Play_hold = 1
         interrupt_current
+        ControlScript = re_wt_cam_slide
+        params = { pos = <to_pos> quat = <to_quat> }
     }
+    re_wt_cam_blur cam = viaje
+    if ScreenElementExists id = viewport_root
+        viewport_root :SE_SetProps alpha = 0.0
+    endif
+    SpawnScriptNow re_wt_cam_arrive params = { cam = <cam> }
+endscript
+
+script re_wt_cam_slide
+    ccam_enablehandcam shakeenabled = false driftenabled = false
+    ccam_domorph {
+        LockTo = world
+        screenoffset = (0.0, 0.0)
+        motion = smooth
+        FOV = 72.0
+        Pos = <pos>
+        Quat = <quat>
+        time = $re_wt_cam_time
+    }
+    ccam_waitmorph
+endscript
+
+script re_wt_cam_arrive cam = principal
+    Wait $re_wt_cam_time seconds ignoreslomo
+    re_wt_cam_blur cam = <cam>
+    if ScreenElementExists id = viewport_root
+        viewport_root :SE_SetProps alpha = 1.0 time = 0.1
+    endif
+endscript
+
+// desenfoque de WT: en viaje, al llegar a una espalda y ninguno en el menu principal. Los perfiles son de WoR.
+script re_wt_cam_blur cam = principal
+    if NOT ViewportExists id = bg_viewport
+        return
+    endif
+    switch <cam>
+        case principal
+            fx = ($DOF_Off_tod_manager.screen_FX)
+        case viaje
+            fx = ($DOF_CloseUp02_tod_manager.screen_FX)
+        default
+            fx = ($DOF_UIblur_tod_manager.screen_FX)
+    endswitch
+    dof = (<fx> [ 0 ])
+    if ScreenFX_FXInstanceExists viewport = bg_viewport name = Depth_of_Field__simplified_
+        ScreenFX_UpdateFXInstanceParams viewport = bg_viewport <dof>
+    else
+        ScreenFX_AddFXInstance viewport = bg_viewport <dof>
+    endif
 endscript
 
 // humo del frente (lo crea z_soundcheck_UIAnimation de WT solo en la animacion de entrada; al volver al menu
@@ -188,7 +253,9 @@ script re_wt_release_soundcheck
     KillSpawnedScript name = re_wt_keep_ui_visible
     KillSpawnedScript name = re_wt_shell_watch
     stop_cameracut
+    KillSpawnedScript name = re_wt_cam_arrive
     KillCamAnim name = menu_view_cam
+    Change re_wt_cam_at = none
     DestroyParticlesByGroupID groupid = re_wt_fog
     DestroyParticlesByGroupID groupid = zoneparticles
     Change re_wt_shell_on = 0
@@ -282,6 +349,9 @@ script re_wt_create_viewport_ui surface = principal
         viewport = menu_viewport
         dims = (1280, 720)
     }
+    if ScriptIsRunning re_wt_cam_arrive
+        viewport_root :SE_SetProps alpha = 0.0
+    endif
 endscript
 
 script re_wt_destroy_viewport_ui
@@ -295,25 +365,6 @@ script re_wt_destroy_viewport_ui
         setsearchallassetcontexts off
         DestroyViewport id = menu_viewport
     endif
-endscript
-
-// fuentes del menu de WT (fontgrid_text_a6 y la de fuego fontgrid_text_a6_fire), en pak/wt_frontend.pak del
-// tema (tools/wt_ui las saca de ui_shared de WT). Se cargan una vez.
-int re_wt_fonts_loaded = 0
-int re_wt_use_wt_fonts = 1       // 0 = usar la fuente de WoR (si el pak diera problemas)
-script re_wt_load_fonts
-    if ($re_wt_use_wt_fonts = 0)
-        return
-    endif
-    if ($re_wt_fonts_loaded = 1)
-        return
-    endif
-    // comparte memoria con las canciones de mas de 9 MB: sin la ampliacion de sub_820D0430 (src/de/engine_fixes.cpp)
-    // no caben las dos cosas y el juego se cierra al empezar la cancion
-    Change re_dbg_mark = 950
-    LoadPak "pak/wt_frontend.pak" heap = heap_global_pak
-    Change re_wt_fonts_loaded = 1
-    Change re_dbg_mark = 951
 endscript
 
 // estilo de una opcion (foco/sin foco): color, fuente y material del texto, como mainmenu_item_focus de WT
@@ -498,7 +549,10 @@ script create_main_menu_elements do_not_add_friend_feed = 0
     Change re_wt_cur_surface = none
     // opciones: frontend/*.txt del tema (qb/frontend_<pantalla>.qb.xen); se empieza en mainmenu
     re_wt_load_fonts
-    re_wt_show_screen screen = $re_wt_return_screen focus = 0
+    // por una variable: `screen = $global` pasa una referencia, y guardada en re_wt_cur_screen cambiaba con la linea de
+    // abajo (al volver de la sala, el submenu se creia el menu principal y "atras" no hacia nada, 2026-12-03)
+    back_to = $re_wt_return_screen
+    re_wt_show_screen screen = <back_to> focus = 0
     Change re_wt_return_screen = mainmenu
     Change re_dbg_mark = 931
 endscript
@@ -543,7 +597,14 @@ script ui_create_mainmenu_spawned selected_index = 0
     // el menu raiz de WoR es 2D y deja el render 3D parado (sus submenus llaman a startrendering, y WT lo
     // llama en ui_mainmenu_intro_anim_out); sin esto el escenario y la pantalla del menu salen en negro
     startrendering
-    re_wt_menu_camera
+    if ($re_wt_zone_fresh = 1)
+        Change re_wt_cam_at = none
+    endif
+    // la de la pantalla que se va a abrir: el menu principal o el submenu desde el que se salio
+    back_to = $re_wt_return_screen
+    re_fe_view screen = <back_to>
+    Change re_wt_cam_target = <cam>
+    re_wt_cam_apply cam = <cam>
     Change re_dbg_mark = 903
     // secuencia de WT (ui_create_mainmenu_intro_spawned): UIResetPos quita los objetos de apoyo (temp_blocker:
     // la barra negra del centro) y deja a la multitud fuera; UIanimationPre la coloca; UIAnimation la mete.
@@ -566,6 +627,10 @@ script ui_create_mainmenu_spawned selected_index = 0
     Change re_dbg_mark = 905
     create_main_menu
     re_wt_screen_fx
+    if NOT ScriptIsRunning re_wt_cam_arrive
+        now_at = $re_wt_cam_at
+        re_wt_cam_blur cam = <now_at>
+    endif
     Change re_dbg_mark = 906
     // WoR entra solo en el modo libre tras un rato en el menu; World Tour no
     KillSpawnedScript name = mainmenu_freeplay_timer

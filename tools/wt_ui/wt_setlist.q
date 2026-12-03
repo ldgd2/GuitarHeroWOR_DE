@@ -9,7 +9,6 @@
 // La tienda usa la misma pantalla y sigue con sus scripts.
 // =============================================================================
 
-int re_wt_set_on = 0
 int re_wt_row_h = 46
 int re_wt_info_h = 120
 

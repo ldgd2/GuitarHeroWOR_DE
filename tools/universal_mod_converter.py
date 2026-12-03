@@ -726,7 +726,10 @@ def install_ui_themes(quiet: bool) -> list[str]:
             # pantallas definidas en texto (frontend/*.txt) -> qb/frontend_<pantalla>.qb.xen del tema instalado
             from wt_ui.frontend import FrontendError, build_dir
             try:
-                gen = {Path(k): v for k, v in build_dir(src / "frontend").items()}
+                import tomllib
+                ui = tomllib.loads((src / "mod.toml").read_text(encoding="utf-8")).get("interfaz", {})
+                gen = {Path(k): v for k, v in build_dir(src / "frontend", ui.get("prefijo", "wt"),
+                                                        tuple(ui.get("propios", ()))).items()}
             except (FrontendError, SyntaxError, ValueError) as ex:
                 log(f"  interfaz {src.name}: ERROR en frontend: {ex} (se deja la version anterior)", False)
                 gen = {f.relative_to(dst): f.read_bytes() for f in (dst / "qb").glob("frontend_*.qb.xen")} \

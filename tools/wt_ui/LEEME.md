@@ -17,7 +17,8 @@ python tools/port_gh_ui.py --data "<Metallica>" --base "<World Tour>"         # 
 - `--base` es de donde sale lo que el juego no tenga. Sin ella, la pantalla a la que le falte algo se queda como en WoR.
 - `--piezas sala lista ...` hace solo esas pantallas.
 - El tema va a `re-wor/assets/data/pak/mods/ui/<tema>` y se instala al abrir con `run_game.bat`. Puede haber varios
-  instalados, pero solo uno activo: se elige en F1 > Mods y se reinicia. Dentro, `LEEME.txt` dice de dónde salió cada cosa.
+  instalados: en el juego, Options > Visual elige de cuál salen los menús, el HUD y la lista de canciones (por defecto,
+  Warriors of Rock) y se aplica al reiniciar. Dentro, `LEEME.txt` dice de dónde salió cada cosa.
 
 ## Estado
 
@@ -25,6 +26,19 @@ python tools/port_gh_ui.py --data "<Metallica>" --base "<World Tour>"         # 
 |---|---|
 | World Tour | Probado en el juego |
 | Metallica, Smash Hits, Van Halen | Sin probar con sus archivos. Las fichas salen de las listas de nombres del SDK y la herramienta se ha probado simulando lo que les falta |
+
+## Partes y prefijos
+
+- Cada pieza lleva su `parte` (`menus`, `hud` o `setlist`). `mod.toml` apunta en `[interfaz]` qué archivo es de cada una;
+  lo que no está en ninguna lista va con `menus`, y `comun` se carga con cualquiera. re-wor filtra con `ModInfo::Uses`.
+- Para que dos temas convivan, cada juego tiene su `prefijo`: `wt_frontend` pasa a ser `ghm_frontend`, `re_wt_hud` a
+  `re_ghm_hud`, etc. Lo hace `piezas.py` al escribir; en el código todo se sigue llamando `wt_*`.
+- `wt_comun.q` no puede envolver (`hook`) nada de WoR: solo un tema puede envolver cada script.
+
+## Reglas que cierran el juego si se olvidan
+
+- Pantalla de carga propia: con el 3D parado (`PushDisableRendering`). Si no, se dibuja el escenario que se descarga.
+- `script x = $global` pasa una referencia: para guardarla en otra global, copiarla antes a una variable local.
 
 ## Cómo está hecho
 
@@ -34,6 +48,8 @@ python tools/port_gh_ui.py --data "<Metallica>" --base "<World Tour>"         # 
 | `juego.py` | Busca una imagen, fuente, plantilla o escenario por su nombre de World Tour: en el juego y, si no está, en la base. Si no aparece, `Falta` |
 | `piezas.py` | Cada pantalla es una pieza independiente con sus archivos, su script y sus interruptores. Si le falta algo, solo se cae ella |
 | `descs.py` | Edita las plantillas `uidesc_*` de WoR. `SCREENS` dice qué pak, qué plantillas y qué imágenes |
+| `carga.py`, `wt_loading.q` | Pantalla de carga: el vídeo del juego (`loading_flipbook`) y sus consejos en los cinco idiomas. No usa el hilo de carga de WoR: con un disco 2D propio a veces no se quitaba |
+| `ICONOS` en `piezas.py` | Iconos de `ui_shared` que se cambian en su sitio. El archivo no puede crecer ni un byte: solo entran imágenes del mismo tamaño o menores |
 | `zona.py` | Convierte el escenario 3D del menú |
 | `wt_*.q` | Scripts. Los datos del juego van como `@camaras.sala.pos@` y se rellenan con la ficha |
 | `contrato.json` | Propiedades de las plantillas que usan los scripts (se genera solo). Si la de un juego no las tiene, se usa la de la base |

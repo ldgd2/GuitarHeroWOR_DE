@@ -98,6 +98,24 @@ bool ScanChnk(const std::filesystem::path& host, uint32_t* dec_total, uint32_t* 
 }
 }  // namespace
 
+bool ModInfo::Uses(const std::string& rel) const {
+  if (ui_parts.empty()) return true;
+  // lo elegido al arrancar: cambiarlo en el menu no toca la sesion en marcha
+  static const VisualConfig boot = [] {
+    std::lock_guard lock(Mutex());
+    return Get().visual;
+  }();
+  const std::string id = path.filename().string();
+  auto has = [&](const char* part) { return std::find(ui_parts.begin(), ui_parts.end(), part) != ui_parts.end(); };
+  const bool menus = has("menus") && boot.menus == id, hud = has("hud") && boot.hud == id,
+             setlist = has("setlist") && boot.setlist == id;
+  std::string key = ToLower(rel);
+  std::replace(key.begin(), key.end(), '\\', '/');
+  auto it = ui_files.find(key);
+  const std::string part = it == ui_files.end() ? "menus" : it->second;
+  return part == "comun" ? menus || hud || setlist : part == "hud" ? hud : part == "setlist" ? setlist : menus;
+}
+
 ModManager& ModManager::Instance() {
   static ModManager instance;
   return instance;
@@ -159,6 +177,19 @@ void ModManager::RescanLocked() {
         info.description = tbl["description"].value_or(std::string());
         info.type = ToLower(tbl["type"].value_or(std::string("other")));
         info.exclusive = ToLower(tbl["exclusivo"].value_or(std::string()));
+        if (auto ui = tbl["interfaz"].as_table()) {
+          info.ui_name = (*ui)["nombre"].value_or(info.name);
+          auto list = [&](const char* key) {
+            std::vector<std::string> out;
+            if (auto arr = (*ui)[key].as_array())
+              for (auto& v : *arr)
+                if (auto s = v.value<std::string>()) out.push_back(ToLower(*s));
+            return out;
+          };
+          info.ui_parts = list("partes");
+          for (const char* part : {"comun", "hud", "setlist"})
+            for (auto& f : list(part)) info.ui_files[f] = part;
+        }
       } catch (const toml::parse_error& e) {
         info.description = std::string("mod.toml invalido: ") + std::string(e.description());
       }
@@ -338,6 +369,8 @@ size_t ModManager::ApplyOverrides(const ResolveBaseFn& resolve_base) {
     for (auto f = std::filesystem::recursive_directory_iterator(data_dir, ec);
          !ec && f != std::filesystem::recursive_directory_iterator(); f.increment(ec)) {
       if (!f->is_regular_file(ec)) continue;
+      if (slot != SIZE_MAX &&
+          !slots_[slot].info.Uses(std::filesystem::relative(f->path(), mod_root, ec).generic_string())) continue;
       std::string key = GuestKey(std::filesystem::relative(f->path(), mod_root, ec));
       std::string lower = ToLower(key);
       if (!files.count(lower)) files.emplace(lower, std::make_pair(key, Source{slot, label, f->path()}));
@@ -577,6 +610,7 @@ rex::filesystem::Entry* ModManager::ResolveNew(std::string_view path, std::strin
   std::unique_lock lock(mutex_);
   for (auto& s : slots_) {
     if (!s.info.enabled) continue;
+    if (!s.info.ui_parts.empty() && !s.info.Uses(std::string(path))) continue;
     if (!s.device) {
       s.device = std::make_shared<rex::filesystem::HostPathDevice>(
           mount_path_, s.info.path, /*read_only=*/true, /*allow_share_delete=*/true);

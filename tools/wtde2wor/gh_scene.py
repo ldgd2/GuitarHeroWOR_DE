@@ -107,6 +107,12 @@ PS_REMAP = {0x852105C8: {11: (0, 1, 2, 5, 6, 7, 8)}, 0xACD09A98: {11: (0, 1, 2, 
             0x4EC03414: {11: (0, 1, 2, 5, 6, 7, 8)}}                # 2 props de VS; PS como Complex
 
 
+# Plantillas a las que WoR anadio propiedades de vertex shader: numero en WT -> las que faltan al final.
+#   f76185ad (imagen animada por cuadros, con color por vertice): la matriz de UV. Sin ella las UV valen 0 y salen
+#   franjas (publico del menu de WT). Valores de Z_RiotHouse y Z_EpicStage.
+VS_ADD = {0xF76185AD: {4: ((1.0, 0.0, 0.0, 0.0), (0.0, 1.0, 0.0, 0.0))}}
+
+
 def _wor_flags(f: int) -> int:
     """WT marca los juegos de UV/lightmap con el bit 'sin comprimir' (17,19,..,27); WoR, con el bit de debajo
     (16,18,..,26). Los datos de vertice son los mismos."""
@@ -120,6 +126,15 @@ def _wor_flags(f: int) -> int:
 def _wor_material(m: bytes) -> bytes:
     tpl = u32(m, 0x70)
     vs_n, vs_o, ps_n, ps_o, tx_n, tx_o = struct.unpack_from(">6I", m, 0x78)
+    add = VS_ADD.get(tpl, {}).get(vs_n)
+    if add and ps_o == vs_o + 16 * vs_n:
+        extra = b"".join(struct.pack(">4f", *v) for v in add)
+        size, out = len(m), bytearray(m[:ps_o] + extra + m[ps_o:])
+        struct.pack_into(">6I", out, 0x78, vs_n + len(add), vs_o, ps_n, ps_o + len(extra), tx_n, tx_o + len(extra))
+        for x in range(0x90, 0xC0, 4):
+            if u32(out, x) == size:
+                struct.pack_into(">I", out, x, len(out))
+        return bytes(out)
     keep = PS_REMAP.get(tpl, {}).get(ps_n)
     if keep is None or tx_o != ps_o + 16 * ps_n:
         return m

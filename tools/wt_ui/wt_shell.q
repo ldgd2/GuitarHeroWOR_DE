@@ -39,11 +39,13 @@ script re_wt_shell_view screen_id = none
 endscript
 
 // make_menu_frontend de WT: crea cartel + lista en la superficie; current_menu pasa a ser la lista
-script re_wt_frontend_begin surface = guitarrista cam = opciones spacing = 0 title = w""
+script re_wt_frontend_begin surface = guitarrista cam = opciones spacing = 0 title = w"" exclusive = 0
     re_wt_create_viewport_ui surface = <surface>
     Change re_wt_cur_surface = <surface>
-    Change re_wt_cam_target = <cam>
-    re_wt_cam_apply cam = <cam>
+    if NOT ((<cam> = $re_wt_cam_at) and (<cam> = $re_wt_cam_target))
+        Change re_wt_cam_target = <cam>
+        re_wt_cam_apply cam = <cam>
+    endif
     desc = "viewport_guitarist"
     if (<surface> = bateria)
         desc = "viewport_drummer"
@@ -55,8 +57,11 @@ script re_wt_frontend_begin surface = guitarrista cam = opciones spacing = 0 tit
         id = re_wt_front
         type = descinterface
         desc = <desc>
-        exclusive_device = ($primary_controller)
     }
+    // solo las pantallas de WoR: en nuestros submenus vale cualquier mando, como en el menu principal
+    if (<exclusive> = 1)
+        SetScreenElementProps id = re_wt_front exclusive_device = ($primary_controller)
+    endif
     if NOT (<title> = w"")
         re_wt_front_title_surface text = <title> surface = <surface>
     endif
@@ -208,7 +213,7 @@ script mainmenu_setup_physics_elements
     endif
     SetScreenElementProps id = <screen_id> alpha = 0.0
     re_wt_load_fonts
-    re_wt_frontend_begin surface = <surface> cam = <cam> spacing = <spacing> title = <title>
+    re_wt_frontend_begin surface = <surface> cam = <cam> spacing = <spacing> title = <title> exclusive = 1
     Change re_wt_shell_on = 1
     Change re_wt_shell_owner = <screen_id>
     KillSpawnedScript name = re_wt_shell_watch
@@ -226,7 +231,7 @@ script re_wt_shell_watch screen_id = none cam = opciones
         endif
         n = (<n> + 1)
         if (<n> = 3)
-            re_wt_cam_apply cam = <cam>
+            re_wt_cam_apply cam = <cam> again = 1
         endif
         Wait 1 gameframe
     repeat

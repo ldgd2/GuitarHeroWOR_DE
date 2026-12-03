@@ -8,7 +8,7 @@
 auto_skip_intro = true
 bridge_port = 8770
 debug_build = false
-log_file_opens = true
+log_file_opens = false
 show_fps = false
 target_refresh_rate = 144
 uncapped_fps = false
@@ -16,6 +16,7 @@ uncapped_fps = false
 [game]
 game_path = '.'
 language = 'es'
+ui_theme = ''
 
 [band]
 vocalist = 'GH_Rocker_Echo'
@@ -38,8 +39,8 @@ grain = 0.0
 letterbox = true
 msaa2x = false
 particles = 0
-perf_detail = true
-pipeline_mode = 'emulated'
+perf_detail = false
+pipeline_mode = 'full'
 post_fx = false
 preset = 4
 refresh_hz = 120
@@ -52,7 +53,7 @@ show_fps = true
 texture_cache_mb = 1024
 upscale = 'bilinear'
 vignette = 0.0
-vsync = false
+vsync = true
 window_mode = 2
 
 [hotkeys]
@@ -313,12 +314,16 @@ keyboard_guitar_subtype = 6
         y = 'Y'
 
 [performance]
-above_normal_priority = true
+above_normal_priority = false
 trace_probes = false
 
 [[mods]]
 enabled = false
 folder = 'Again'
+
+[[mods]]
+enabled = true
+folder = '_importados'
 
 [[mods]]
 enabled = true

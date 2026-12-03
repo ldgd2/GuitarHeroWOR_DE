@@ -63,6 +63,7 @@ set(REWOR_SOURCES
     src/de/qb_bridge.cpp
     src/de/gfx_options.cpp
     src/de/controls_menu.cpp
+    src/de/visual_menu.cpp
     src/de/frame_pacing.cpp
     src/de/engine_fixes.cpp
     src/de/disc_error_guard.cpp

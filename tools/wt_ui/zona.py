@@ -123,36 +123,6 @@ def rename_zone_entries(pak: bytes, old: str, new: str) -> tuple[bytes, int]:
     return write_pak(ents, header_area=first, last=last), n
 
 
-# Plantillas de material de WT que WoR dibuja con otro shader. 0xF76185AD: los carteles del publico del menu
-# (z_soundcheck_ani_crowdboard01-03, Crowd_Billboard_03): en WoR salian como franjas rojas y blancas en vez de las
-# siluetas de su textura (visto en el juego quitandolos en vivo, 2026-12-01). 0x9893D156 es la del cartel del logo
-# (Z_SoundCheck_Plane02), que se ve bien y tiene la misma estructura (4 parametros de vertice, 1 de pixel, 1 textura).
-MENU_TEMPLATE_REMAP = {0xF76185AD: 0x9893D156}
-
-
-def remap_menu_templates(pak: bytes) -> tuple[bytes, int]:
-    import struct
-    from gh_scene import detect, layout, u32
-    from wor_pak import write_pak
-    ents, last, first = read_pak(pak)
-    n = 0
-    for e in ents:
-        if detect(e.data) != "wor":
-            continue
-        d = bytearray(e.data)
-        L = layout(e.data)
-        o = L.mat_start + 16
-        for _ in range(L.mat_count):
-            size = u32(d, o + 8 + 104 + 8 + 28)
-            new = MENU_TEMPLATE_REMAP.get(u32(d, o + 0x70))
-            if new is not None:
-                struct.pack_into(">I", d, o + 0x70, new)
-                n += 1
-            o += size
-        e.data = bytes(d)
-    return write_pak(ents, header_area=first, last=last), n
-
-
 def superficies(pak: bytes) -> set[int]:
     """Claves de todas las texturas de la zona (para saber si tiene las pantallas donde se dibujan los menus)."""
     out = set()
@@ -173,7 +143,6 @@ def convierte(pak: bytes, zona: str, hueco: str, log: list[str]) -> bytes:
         raise RuntimeError(f"{zona}: {len(data)} bytes supera el limite de zona ({venue_lights.ZONE_MAX})")
     data, n_ren = rename_zone_symbols(data, zona, hueco, venue_lights)
     data, n_ent = rename_zone_entries(data, zona, hueco.lower())
-    data, n_tpl = remap_menu_templates(data)
-    log.append(f"  {zona} -> {hueco}: {len(data)} bytes, {n_ren} referencias y {n_ent} claves renombradas, "
-               f"{n_tpl} materiales con plantilla cambiada; {rep.text() if rep else ''}")
+    log.append(f"  {zona} -> {hueco}: {len(data)} bytes, {n_ren} referencias y {n_ent} claves renombradas; "
+               f"{rep.text() if rep else ''}")
     return chnk(data)

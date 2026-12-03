@@ -87,9 +87,13 @@ script re_wt_meter_solo
         input = { object = <hud_id> value = score }
         output = { type = seinttostring desc_id = re_wt_meter property = score_text }
     }
+    // el contador de racha solo se ve desde 25 notas seguidas
     AttachHudWidget {
         input = { object = <hud_id> value = note_streak }
-        output = { type = seinttostring desc_id = re_wt_meter property = streak_number_text }
+        outputs = [
+            { type = seinttostring desc_id = re_wt_meter property = streak_number_text }
+            { type = screenelementconditionalint desc_id = re_wt_meter property = wt_streak_alpha value_range = [ 25 1000000 ] }
+        ]
     }
     re_wt_meter :Obj_SpawnScript re_wt_bulbs params = { solo = 1 size = 0.3 }
 endscript
@@ -103,9 +107,13 @@ script re_wt_meter_band
         input = { value = band1_score }
         output = { type = seinttostring desc_id = re_wt_meter property = score_text }
     }
+    // el contador de racha solo se ve desde 25 notas seguidas
     AttachHudWidget {
         input = { value = band1_streak }
-        output = { type = seinttostring desc_id = re_wt_meter property = streak_number_text }
+        outputs = [
+            { type = seinttostring desc_id = re_wt_meter property = streak_number_text }
+            { type = screenelementconditionalint desc_id = re_wt_meter property = wt_streak_alpha value_range = [ 25 1000000 ] }
+        ]
     }
     AttachHudWidget {
         input = { value = band1_multiplier }

@@ -6,6 +6,7 @@
 # song_complete_leather_shape. Si en el inventario aparece con que los sustituye, ponlo en [nombres].
 nombre = "Guitar Hero: Metallica"
 tema = "GH_Metallica"
+prefijo = "ghm"
 hereda = "world_tour"
 reconocer = ["z_forum", "z_donnington", "z_tushino", "z_stone", "z_icecave", "z_meadowlands", "z_justice"]
 

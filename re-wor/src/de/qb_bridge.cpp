@@ -525,6 +525,7 @@ void LoadScriptFolder(PPCContext& ctx, uint8_t* base) {
   for (const auto& mod : re_wor::de::ModManager::Instance().List()) {
     if (!mod.enabled) continue;
     auto extra = list_qb(mod.path / "qb");
+    std::erase_if(extra, [&](const fs::path& p) { return !mod.Uses("qb/" + p.filename().string()); });
     if (extra.empty()) continue;
     TRACE("[scripts] " << extra.size() << " archivo(s) del mod " << mod.folder);
     files.insert(files.end(), extra.begin(), extra.end());
@@ -919,6 +920,17 @@ bool WriteIntGlobal(const std::string& name, uint8_t* base, int value) {
   uint8_t type = 0;
   if (!e || !SafeRead8(base, e + 2, &type) || type != kInt) return false;
   REX_STORE_U32(e + 12, static_cast<uint32_t>(value));
+  return true;
+}
+
+bool WriteTextGlobal(const std::string& name, uint8_t* base, const std::string& text, size_t room) {
+  const uint32_t e = FindSymbol(base, CalculateQbKey(name));
+  uint8_t type = 0;
+  uint32_t ptr = 0;
+  if (!e || !SafeRead8(base, e + 2, &type) || type != kString || !SafeRead32(base, e + 12, &ptr) || !ptr) return false;
+  const size_t n = std::min(text.size(), room);
+  std::memcpy(base + ptr, text.data(), n);
+  base[ptr + n] = 0;
   return true;
 }
 

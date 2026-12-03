@@ -17,6 +17,7 @@
 #include "de/de_hooks.hpp"
 #include "de/edfx.hpp"
 #include "de/frame_pacing.hpp"
+#include "de/visual_menu.hpp"
 #include "de/qb_bridge.hpp"
 #include "de/render_sandbox.hpp"
 #include "nativegfx/full/full_pipeline.hpp"
@@ -379,6 +380,7 @@ void SyncGameMenu(uint8_t* base) {
   static int last[kOptions];
   static int tick = 0;
   if (!base || !qb_bridge::ScriptsLoaded()) return;
+  visual::Tick(base);     // Options > Visual (qb/options_visual.q)
   controls::Tick(base);   // Options > Controls (qb/controls.q): cada frame, para que el menu responda al momento
   if (++tick % 6) return;   // el resto, 10 veces por segundo basta
 

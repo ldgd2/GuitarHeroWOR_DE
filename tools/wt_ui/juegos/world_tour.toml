@@ -1,6 +1,7 @@
 # Ficha de World Tour: la de referencia. Las demas heredan de esta y solo dicen en que se diferencian.
 nombre = "Guitar Hero World Tour"
 tema = "GH_WorldTour"
+prefijo = "wt"
 # escenarios que solo tiene este juego: sirven para reconocer la carpeta
 reconocer = ["z_wedding", "z_heaven", "z_wonderland", "z_vegas", "z_whitebox", "z_board_room"]
 
@@ -39,3 +40,17 @@ giro = [-0.00375, 0.996232, 0.064155]
 [camaras.sala]
 pos = [0.444145, 1.67508, 5.6426]
 giro = [0.091444, -0.749002, 0.105756]
+
+# Pantalla de carga: el video y donde se escriben los textos, en pixeles de 1280x720.
+[carga]
+video = "MOVIES/BIK/loading_flipbook.bik.xen"
+texto_s = 0.6                                       # cuando entran los textos: la etiqueta ya esta puesta
+color = "[ 128 64 64 255 ]"
+pos = [180.0, 220.0]
+tam = [400.0, 200.0]
+escala = 0.6
+pos_pie = [209.0, 616.0]
+tam_pie = [350.0, 34.0]
+escala_pie = 0.6
+consejos = ["c9b742d3", "1b249d67", "c2870c9f", "bbd1accf", "95c81309", "5b00d2a3", "3fbe71a3", "f1b5a49c", "61524e4f",
+            "2b35e0ea", "118abab2", "25ed2967"]

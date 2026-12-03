@@ -66,14 +66,32 @@ class Juegos(unittest.TestCase):
                 self.assertNotIn("data/pak/songlist.pak.xen", t.archivos)
                 self.assertNotIn("qb/wt_setlist.qb.xen", t.archivos)
                 self.assertNotIn("qb/uidesc_pause_menu.qb.xen", t.archivos)
-                self.assertIn("qb/wt_apagado.qb.xen", t.archivos)
-                nombres = {e.name for e in read_pak(t.archivos["data/" + piezas.FRONTEND_PAK])[0]}
-                self.assertNotIn(piezas.qbkey("wt_pause_banner"), nombres)
+                p = t.juego.prefijo
+                self.assertTrue(f"qb/{p}_apagado.qb.xen" in t.archivos)
+                self.assertFalse(f"qb/{p}_setlist.qb.xen" in t.archivos)
+                nombres = {e.name for e in read_pak(t.archivos[f"data/pak/{p}_frontend.pak.xen"])[0]}
+                self.assertFalse(piezas.qbkey(f"{p}_pause_banner") in nombres)
 
-    def test_sin_letras_no_hay_nada(self):
+    def test_partes(self):
+        """Cada archivo tiene su parte y dos temas no comparten ningun nombre propio."""
+        t, _ = self.haz(Juego("world_tour", Path(WT)))
+        self.assertEqual(set(t.partes.values()), {"comun", *piezas.PARTES})
+        self.assertEqual(set(t.partes), set(t.archivos))
+        self.assertEqual(t.partes["data/pak/songlist.pak.xen"], "setlist")
+        self.assertEqual(t.partes["qb/uidesc_solo_play_rock_meter.qb.xen"], "hud")
+        o, _ = self.haz(Recortado("metallica", Path(WT), Juego("world_tour", Path(WT))))
+        mias = {r for r in t.archivos if "uidesc" not in r and "gp_fx" not in r and "data/pak/" not in r}
+        self.assertFalse(mias & set(o.archivos))
+        a, b = ({e.name for e in read_pak(x.archivos[f"data/pak/{x.juego.prefijo}_frontend.pak.xen"])[0]} for x in (t, o))
+        self.assertLessEqual(len(a & b), 1)         # solo la entrada .last
+        # lo que las plantillas piden esta en el pak con el nombre nuevo
+        self.assertFalse(any(piezas.qbkey("wt_dialog_bg").to_bytes(4, "big") in d for r, d in o.archivos.items()
+                             if r.startswith("qb/uidesc_")))
+
+    def test_sin_letras_solo_imagenes(self):
         j = Recortado("van_halen", Path(WT))
         j.f["nombres"] = {}
-        self.assertTrue(all(self.haz(j)[1].values()))
+        self.assertEqual({k for k, v in self.haz(j)[1].items() if not v}, {"iconos", "carga"})
 
 
 if __name__ == "__main__":

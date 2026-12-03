@@ -560,15 +560,23 @@ def estadisticas(d: dict[str, Desc], im: str = "wt_det") -> None:
 # --- pausa: el puno de WT (pause_menu), corrido a la derecha para que la palma quede detras de las opciones de WoR
 def pausa(d: Desc) -> None:
     r = d.root
-    r.at("pause_menu_darken").set(rgba=[0, 0, 0, 190])      # WT deja ver el escenario
+    r.at("pause_menu_darken").set(rgba=[0, 0, 0, 165])      # WT deja ver el escenario
     b = r.at("pause_menu_bg_cont")
     b.add(sprite("wt_fist", "wt_pause_bg", (770, 770), (365, 0), 600.0, anchor=(0, 1), just=(0, 1)))
     b.add(sprite("wt_fist_glow", "wt_pause_glow", (770, 770), (365, 0), 601.0, anchor=(0, 1), just=(0, 1)))
     b.add(sprite("wt_fist_banner", "wt_pause_banner", (512, 256), (429, 219), 605.0))
-    b.at("pause_menu_title").set(pos=(418, -163), pos_anchor=(0, 1), dims=(250, 62), rot_angle=-12.0, font=F_TITLE,
+    b.at("pause_menu_title").set(internal_just=(0, 0), pos=(418, -163), pos_anchor=(0, 1), dims=(250, 62), rot_angle=-12.0, font=F_TITLE,
                                  rgba=[64, 0, 0, 255], use_shadow=False)
     b.at("pause_menu_barrel_cont").set(just=(0, -1), pos_anchor=(0, 0), pos=(323, -155), rot_angle=-12.0)
-    b.at("pause_menu_song_name").set(font=F_TITLE, rgba=[225, 45, 35, 255])
+    # lo que entra de golpe con el puno (re_wt_pause_anim en wt_dialog.q)
+    for n, sitio in (("fist", "wt_fist"), ("glow", "wt_fist_glow"), ("banner", "wt_fist_banner"),
+                     ("title", "pause_menu_title"), ("barrel", "pause_menu_barrel_cont")):
+        d.prop(f"wt_{n}_pos", "pause_menu_bg_cont/" + sitio, "pos", "pair")
+    d.prop("wt_glow_alpha", "pause_menu_bg_cont/wt_fist_glow", "alpha", "float")
+    b.add(sprite("wt_song_strip", "wt_pause_strip", (580, 185), (-262, -270), 600.0))
+    b.at("pause_menu_song_name").set(font=F_TITLE, rgba=[240, 226, 190, 255], pos=(-432, -272), dims=(410, 52))
+    for k in r.at("menu_header_deco").kids():       # los adornos dorados de WoR asoman por detras del parche
+        k.gone()
     b.at("artist_info/intro_performed").set(font=F_DLG, rgba=GREY)
     b.at("artist_info/artist_name").set(font=F_DLG, rgba=GREY)
     for box in (b.at("challenge_bg_1"), r.at("power_bg"), r.at("challenge_bg_2"), r.at("power_challenge_bg")):
@@ -581,7 +589,7 @@ def pausa(d: Desc) -> None:
             for k in t.kids():
                 k.gone()
             x, y = t.p.get(qbkey("pos"))
-            dlg_titulo(t.set(pos=(x - 25, y + 9), dims=(230, 34)))
+            dlg_titulo(t.set(pos=(x - 25, y + 9), dims=(270, 46)))
 
 
 # plantillas de ui_shared de WoR que se registran desde qb/ del tema
@@ -644,6 +652,8 @@ def hud(t) -> tuple[dict[str, bytes], dict[str, PakEntry]]:
             # el texto de racha (oculto en WT) queda para los multiplicadores sin dibujo: x5, x10, x12...
             d.root.at("note_streak").set(hiddenlocal=False, dims=(90, 44), pos=(98, 12), scale=(0.8, 0.8),
                                          font="fontgrid_text_a6", rgba=[235, 235, 235, 255])
+        else:
+            d.prop("wt_streak_alpha", "streak", "alpha", "float")
         out[name] = d
     res = {}
     for name, d in out.items():

@@ -83,6 +83,7 @@ class Juego:
     def __init__(self, ident: str, data: Path, base: "Juego | None" = None):
         self.f = ficha(ident)
         self.id, self.nombre, self.base = ident, self.f["nombre"], base
+        self.prefijo: str = self.f["prefijo"]   # nombres propios del tema: re_<prefijo>_..., <prefijo>_frontend.pak
         self.root = carpeta(Path(data))
         self._paks: dict[str, list[PakEntry]] = {}
         self._partidos: dict[str, tuple[list[tuple], bytes]] = {}

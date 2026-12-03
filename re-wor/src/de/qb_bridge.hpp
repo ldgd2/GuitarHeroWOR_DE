@@ -75,6 +75,8 @@ bool ScriptsLoaded();
 // Globales enteras (las usa el menu Options > Graphics del juego). false si no existe o no es entera.
 bool ReadIntGlobal(const std::string& name, uint8_t* base, int* out);
 bool WriteIntGlobal(const std::string& name, uint8_t* base, int value);
+// Global "string" de un .q: se escribe encima del texto con el que se declaro, que debe tener sitio para `room` letras
+bool WriteTextGlobal(const std::string& name, uint8_t* base, const std::string& text, size_t room);
 bool ReadNameGlobal(const std::string& name, uint8_t* base, uint32_t* out);
 bool WriteNameGlobal(const std::string& name, uint8_t* base, uint32_t value);
 bool WriteFloatGlobal(const std::string& name, uint8_t* base, float value);

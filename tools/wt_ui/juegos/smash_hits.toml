@@ -6,6 +6,7 @@
 # basta con ponerlas en [nombres].
 nombre = "Guitar Hero: Smash Hits"
 tema = "GH_SmashHits"
+prefijo = "ghsh"
 hereda = "world_tour"
 reconocer = ["z_amazon", "z_atlantis", "z_greatwall", "z_sphinx", "z_quebec", "z_icecap"]
 

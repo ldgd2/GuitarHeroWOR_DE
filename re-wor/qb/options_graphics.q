@@ -47,13 +47,29 @@ int re_lang_boot = 0   // idioma con el que arranco el juego (lo escribe re-wor)
 int re_lang_popup_shown = 0
 
 // ---------------------------------------------------------------- menu de opciones: nueva entrada
+// nombres de las opciones propias en el idioma del juego (en, es, fr, de, it); en mayusculas, como las de WoR
+script re_opt_label which = controls
+    switch <which>
+        case graphics
+            list = [ w"GRAPHICS" w"GRÁFICOS" w"GRAPHISMES" w"GRAFIK" w"GRAFICA" ]
+        case visual
+            list = [ w"VISUAL" w"VISUAL" w"VISUEL" w"OPTIK" w"ASPETTO" ]
+        case language
+            list = [ w"LANGUAGE" w"IDIOMA" w"LANGUE" w"SPRACHE" w"LINGUA" ]
+        default
+            list = [ w"CONTROLS" w"CONTROLES" w"COMMANDES" w"STEUERUNG" w"COMANDI" ]
+    endswitch
+    FormatText textname = text "%t" t = (<list> [ ($re_lang_boot) ])
+    return text = <text>
+endscript
+
 script ui_create_options
     Change re_gfx_active = 0
     Change re_lang_popup_shown = 0
     re_orig_ui_create_options <...>
     if ScreenElementExists id = options_menu_id
         // Controls: teclados, mandos y microfonos por jugador (qb/controls.q)
-        FormatText textname = text "Controls"
+        re_opt_label which = controls
         mainmenu_setup_option {
             choose_script = re_ctl_open
             back_script = ui_options_pad_back_script
@@ -61,9 +77,18 @@ script ui_create_options
             screen_id = options_menu_id
             helper_text = qs(0x03ac90f0)
         }
-        FormatText textname = text "Graphics"
+        re_opt_label which = graphics
         mainmenu_setup_option {
             choose_script = re_gfx_open
+            back_script = ui_options_pad_back_script
+            menu_item_text = <text>
+            screen_id = options_menu_id
+            helper_text = qs(0x03ac90f0)
+        }
+        // Visual: de que tema sale cada parte de la interfaz (qb/options_visual.q)
+        re_opt_label which = visual
+        mainmenu_setup_option {
+            choose_script = re_vis_open
             back_script = ui_options_pad_back_script
             menu_item_text = <text>
             screen_id = options_menu_id
@@ -152,8 +177,9 @@ endscript
 
 // ---------------------------------------------------------------- idioma
 script re_lang_text
-    names = [ "English" "Español" "Français" "Deutsch" "Italiano" ]
-    FormatText textname = text "Language:   %b" b = (<names> [ ($re_lang) ])
+    names = [ w"English" w"Español" w"Français" w"Deutsch" w"Italiano" ]
+    re_opt_label which = language
+    FormatText textname = text "%a:   %b" a = <text> b = (<names> [ ($re_lang) ])
     if ($re_lang != $re_lang_boot)
         FormatText textname = text "%t  *" t = <text>
     endif
@@ -186,13 +212,17 @@ endscript
 // ---------------------------------------------------------------- aviso de reinicio
 // Al salir de Graphics con cambios que necesitan reiniciar (o del menu de opciones con otro idioma)
 script re_restart_texts
-    if ($re_lang_boot = 1)
-        FormatText textname = heading "Reinicio necesario"
-        FormatText textname = body "Algunos cambios se aplicaran cuando reinicies el juego."
-    else
-        FormatText textname = heading "Restart required"
-        FormatText textname = body "Some changes will be applied when you restart the game."
-    endif
+    // orden de re_lang: English, Espanol, Francais, Deutsch, Italiano
+    titles = [ w"Restart required" w"Reinicio necesario" w"Redémarrage requis" w"Neustart erforderlich" w"Riavvio necessario" ]
+    bodies = [
+        w"Some changes will be applied when you restart the game."
+        w"Algunos cambios se aplicarán cuando reinicies el juego."
+        w"Certains changements prendront effet au redémarrage du jeu."
+        w"Einige Änderungen werden erst nach einem Neustart des Spiels wirksam."
+        w"Alcune modifiche verranno applicate al riavvio del gioco."
+    ]
+    FormatText textname = heading "%t" t = (<titles> [ ($re_lang_boot) ])
+    FormatText textname = body "%t" t = (<bodies> [ ($re_lang_boot) ])
     return heading = <heading> body = <body>
 endscript
 
@@ -215,7 +245,9 @@ endscript
 
 script re_restart_popup_ok
     destroy_dialog_box
-    if ScreenElementExists id = re_gfx_menu_id
+    if ($re_gfx_active = 3)
+        generic_event_back
+    elseif ScreenElementExists id = re_gfx_menu_id
         generic_event_back
     elseif ScreenElementExists id = re_lang_item
         LaunchEvent type = focus target = current_menu
@@ -232,6 +264,8 @@ script ui_create_options_facebook
         re_gfx_create_screen
     elseif ($re_gfx_active = 2)
         re_ctl_create_screen
+    elseif ($re_gfx_active = 3)
+        re_vis_create_screen
     else
         re_orig_ui_create_options_facebook <...>
     endif
@@ -240,6 +274,8 @@ endscript
 script ui_destroy_options_facebook
     if ScreenElementExists id = re_gfx_menu_id
         re_gfx_destroy_screen
+    elseif ($re_gfx_active = 3)
+        re_vis_destroy_screen
     elseif ($re_gfx_active = 2)
         // el juego puede haber quitado ya el menu (va atado a la pila de la interfaz); el panel no
         re_ctl_destroy_screen
@@ -258,7 +294,8 @@ endscript
 script re_gfx_create_screen
     Change re_gfx_popup_shown = 0
     Change rich_presence_context = presence_menus
-    FormatText textname = title "Graphics"
+    re_opt_label which = graphics
+    title = <text>
     UIStack_CreateBoundScreenElement {
         parent = root_window
         id = re_gfx_menu_id
