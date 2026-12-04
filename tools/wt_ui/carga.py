@@ -7,6 +7,8 @@ como los lee WoR ("iKIB"). Los consejos no estan en los textos de WoR: van escri
 from __future__ import annotations
 
 import re
+import tempfile
+from pathlib import Path
 
 from juego import Falta, Juego
 
@@ -40,6 +42,55 @@ def dura(d: bytes) -> float:
     return fotogramas * den / num
 
 
+def animacion(d: bytes) -> tuple[bytes, str] | None:
+    """Lo que se mueve de un video que se repite, para re-wor/src/de/loading_anim.cpp: (PNG en rejilla, medidas).
+    Hace falta OpenCV para leer el video; sin el, la pantalla funciona igual pero se para mientras carga."""
+    try:
+        import cv2
+        import numpy as np
+    except ImportError:
+        print("  aviso: sin OpenCV (pip install opencv-python) la pantalla de carga se queda quieta mientras carga")
+        return None
+    with tempfile.TemporaryDirectory() as tmp:
+        f = Path(tmp) / "carga.bik"
+        f.write_bytes(d)
+        c = cv2.VideoCapture(str(f))
+        fps, fotos = c.get(cv2.CAP_PROP_FPS), []
+        while (r := c.read())[0]:
+            fotos.append(r[1])
+        c.release()
+    if len(fotos) < 2 or len(fotos) > 60 or fps <= 0:
+        print("  aviso: el video de carga no se pudo leer o no es un bucle corto: se queda quieto mientras carga")
+        return None
+    a = np.stack([cv2.resize(x, (1280, 720), interpolation=cv2.INTER_AREA) for x in fotos])
+    # a un cuarto de tamano: asi el ruido de compresion del video no cuenta como movimiento
+    q = np.stack([cv2.resize(x, (320, 180), interpolation=cv2.INTER_AREA) for x in a]).astype(int)
+    mueve = cv2.resize(((q.max(0) - q.min(0)).max(2) > 24).astype(np.uint8), (1280, 720), interpolation=cv2.INTER_NEAREST)
+    mascara = cv2.GaussianBlur(cv2.dilate(mueve, np.ones((15, 15), np.uint8)) * 255, (9, 9), 0)
+    ys, xs = np.where(mascara)
+    if not len(ys):
+        return None
+    x0, y0, x1, y1 = int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1
+    w, h, cols = x1 - x0, y1 - y0, max(1, 4096 // (x1 - x0))
+    cols = min(cols, 5, len(a))
+    filas = -(-len(a) // cols)
+    hoja = np.zeros((filas * h, cols * w, 4), np.uint8)
+    m = mascara[y0:y1, x0:x1]
+    for i, x in enumerate(a):
+        celda = hoja[i // cols * h:(i // cols + 1) * h, i % cols * w:(i % cols + 1) * w]
+        celda[..., :3] = np.where(m[..., None] > 0, x[y0:y1, x0:x1], 0)
+        celda[..., 3] = m
+    return cv2.imencode(".png", hoja)[1].tobytes(), f"{x0} {y0} {w} {h} {cols} {len(a)} {fps:g}\n"
+
+
+def en_idiomas(j: Juego, clave: str) -> list[str]:
+    """Un texto del juego en los cinco idiomas nativos (orden de re_lang_boot)."""
+    out = [textos(j, pak).get(int(clave, 16)) for pak in IDIOMAS]
+    if None in out:
+        raise Falta(f"texto {clave}")
+    return [_limpia(x) for x in out]
+
+
 def _limpia(s: str) -> str:
     s = s.replace("\\L", "").replace("\\_", " ").replace("Èchale", "Échale")
     for a, b in (("’", "'"), ("‘", "'"), ("“", "'"), ("”", "'"), ("œ", "oe"), ("…", "..."), ("–", "-"), ('"', "'"), ("\\", "")):
@@ -67,5 +118,8 @@ def construye(j: Juego) -> dict[str, bytes]:
     # nombre propio: dos temas pueden traer cada uno su video
     pelicula = f"{j.prefijo}_loading"
     v = video_xbox(video.read_bytes())
-    j.f["carga"] = dict(c, guion="\n".join(q), pelicula=pelicula, dura_s=round(dura(v), 2))
-    return {f"data/movies/{pelicula}.bik.xen": v}
+    j.f["carga"] = dict(c, guion="\n".join(q), pelicula=pelicula, dura_s=round(max(dura(v), c["minimo_s"]), 2))
+    out = {f"data/movies/{pelicula}.bik.xen": v}
+    if c["al_poner"] and (anim := animacion(video.read_bytes())):
+        out[f"carga/{j.prefijo}.png"], out[f"carga/{j.prefijo}.txt"] = anim[0], anim[1].encode()
+    return out

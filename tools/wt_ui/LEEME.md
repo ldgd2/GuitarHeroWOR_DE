@@ -25,7 +25,8 @@ python tools/port_gh_ui.py --data "<Metallica>" --base "<World Tour>"         # 
 | Juego | Estado |
 |---|---|
 | World Tour | Probado en el juego |
-| Metallica, Smash Hits, Van Halen | Sin probar con sus archivos. Las fichas salen de las listas de nombres del SDK y la herramienta se ha probado simulando lo que les falta |
+| Smash Hits | Hecho con su disco, sin tomar nada de World Tour. Vistos en el juego: menú principal y Camerino, lista con iconos, sala, elegir personaje, carga, pausa, fallo, resultados y HUD de un jugador. Sin ver: HUD de banda, galería, vídeos, marcadores y ayuda |
+| Metallica, Van Halen | Sin probar con sus archivos. Las fichas salen de las listas de nombres del SDK y la herramienta se ha probado simulando lo que les falta |
 
 ## Partes y prefijos
 
@@ -53,7 +54,35 @@ python tools/port_gh_ui.py --data "<Metallica>" --base "<World Tour>"         # 
 | `zona.py` | Convierte el escenario 3D del menú |
 | `wt_*.q` | Scripts. Los datos del juego van como `@camaras.sala.pos@` y se rellenan con la ficha |
 | `contrato.json` | Propiedades de las plantillas que usan los scripts (se genera solo). Si la de un juego no las tiene, se usa la de la base |
-| `tests/test_juegos.py` | Simula los otros juegos (necesita `GHWT_DATA`) |
+| `tests/test_juegos.py` | World Tour y Smash Hits con sus discos (`GHWT_DATA`, `GHSH_DATA`) y los demás simulados |
+
+### Un juego con aspecto propio
+
+Si no basta con la ficha, el juego tiene carpeta: `juegos/<id>/` (ejemplo: `juegos/smash_hits/`).
+
+- `estilo.py`: sus plantillas (`SCREENS`, `WT_DESCS`...). Opcionales: `PIEZAS`, `NO_USA`, `hud_desc()` y `wt_desc()`.
+- `wt_*.q` y `frontend/*.txt`: sustituyen a los compartidos del mismo nombre.
+
+Medidas, al escribir plantillas: la `pos` de la raíz se **suma** a la que se da al crearla, y el hijo de un `TextBlock` se
+coloca desde la esquina de arriba a la izquierda del texto, aunque lleve `pos_anchor`.
+
+Si en un escenario faltan mallas y se ve el fondo rosa, su material usa una plantilla que WoR no tiene: se pone la
+equivalente en `TPL_ALIAS` de `tools/wtde2wor/gh_scene.py`.
+
+### Lo que Smash Hits hace y World Tour no
+
+Los scripts compartidos llevan huecos (`@seccion.clave@`) que en `world_tour.toml` están vacíos: así World Tour sale igual
+byte a byte. Smash Hits los rellena desde su ficha:
+
+- **Iconos en la lista** (`[iconos]`, `wt_lista_iconos.q`): la canción elegida enseña el icono de su juego. Primero, las
+  de Smash Hits por el juego que les da su disco; luego las de WoR y las importadas, por el `game` de su paquete. Si el
+  juego no está en `[iconos]`, sale el logotipo genérico. Para otro juego, una línea más ahí.
+- **Banda en la sala** (`[sala]`, `wt_sala_columna.q`): cada músico se mantiene de frente sobre su columna, y la que se
+  está eligiendo o configurando lleva marco dorado y flecha.
+- **Carga que no se para** (`carga.py`, `animacion()`): al cambiar de escenario hay que apagar el dibujado y el vídeo se
+  congela unos 2 s. El tema trae en `carga/` los trozos del vídeo que se mueven y el ejecutable
+  (`re-wor/src/de/loading_anim.cpp`) los repite encima hasta que sale la canción. Solo sirve con vídeos que son un bucle
+  corto, y para hacer el tema hace falta OpenCV (`pip install opencv-python`); sin él, se congela como antes.
 
 ### Añadir un juego
 

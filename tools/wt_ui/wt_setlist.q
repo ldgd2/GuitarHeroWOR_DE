@@ -10,7 +10,7 @@
 // =============================================================================
 
 int re_wt_row_h = 46
-int re_wt_info_h = 120
+int re_wt_info_h = @lista.alto_foco@
 
 hook songlist_create songlist_add_item songlist_item_focus songlist_item_unfocus songlist_update_sticky_header songlist_add_header
 hook songlist_options_add_item songlist_options_focus songlist_options_unfocus
@@ -32,19 +32,21 @@ script songlist_create mode = play_song
         SetScreenElementProps id = songlist_detail_cont pos = (280.459, -72.0)
         return
     endif
-    FormatText textname = title "Repertorio"      // "Setlist" en la version espanola de WT, como el resto del menu
+    titles = @idiomas.lista@
+    title = (<titles> [ ($re_lang_boot) ])
     songlist :SE_SetProps wt_title_text = <title>
+    @lista.al_crear@
 endscript
 
 script re_wt_row_text
     title = (<ui_struct>.song_title)
     artist = (<ui_struct>.song_artist)
     if StructureContains structure = <ui_struct> song_year
-        FormatText textname = text "\\L%t \\c9%a, %y" t = <title> a = <artist> y = (<ui_struct>.song_year)
-        FormatText textname = info "\\L%t: \\cD%a, %y" t = <title> a = <artist> y = (<ui_struct>.song_year)
+        FormatText textname = text "@lista.fila_ano@" t = <title> a = <artist> y = (<ui_struct>.song_year)
+        FormatText textname = info "@lista.foco_ano@" t = <title> a = <artist> y = (<ui_struct>.song_year)
     else
-        FormatText textname = text "\\L%t \\c9%a" t = <title> a = <artist>
-        FormatText textname = info "\\L%t: \\cD%a" t = <title> a = <artist>
+        FormatText textname = text "@lista.fila@" t = <title> a = <artist>
+        FormatText textname = info "@lista.foco@" t = <title> a = <artist>
     endif
     return text = <text> info = <info>
 endscript
@@ -90,6 +92,7 @@ script songlist_add_item
             dims = (((1.0, 0.0) * 1000.0) + ((0.0, 1.0) * $re_wt_row_h))
             songlist_item_text_text = <text>
         }
+        @lista.icono_fila@
     endif
     return id = <id>
 endscript
@@ -166,10 +169,11 @@ script songlist_item_focus
         dims = (((1.0, 0.0) * 1000.0) + ((0.0, 1.0) * $re_wt_info_h))
         setlist_info_title_artist_text = <info>
         setlist_info_title_artist_alpha = 1.0
-        setlist_info_title_artist_wrap_alpha = 0.0
+        @lista.foco_props@
         instrument_icons_alpha = 0.0
         info_scores_container_alpha = 1.0
     }
+    @lista.icono_foco@
     if song_is_jamsession song = (<ui_struct>.song_checksum)
         <id> :SE_SetProps info_scores_container_alpha = 0.0
     else
@@ -204,6 +208,7 @@ script songlist_item_unfocus
         dims = (((1.0, 0.0) * 1000.0) + ((0.0, 1.0) * $re_wt_row_h))
         songlist_item_text_text = <text>
     }
+    @lista.icono_fila@
     <id> :GetTags
     if GotParam playlist_index
         FormatText textname = pos_text "%i" i = (<playlist_index> + 1)
@@ -228,7 +233,7 @@ script re_wt_setlist_scroll_bg
     endif
     y = (0.0 - (380.0 * ((<target_pos> [ 1 ]) / <scroll_height>)))
     off = ((0.0, 1.0) * <y>)
-    songlist :SE_SetProps wt_bg_pos = ((0.0, -360.0) + <off>) wt_bg_l_pos = ((-640.0, -360.0) + <off>) wt_bg_r_pos = ((640.0, -360.0) + <off>) time = 0.1
+    @lista.fondo@
 endscript
 
 // menu de una cancion: letras granates sobre la tela blanca, como la dificultad de WT (Setlist_B_difficulty_desc)
@@ -238,6 +243,7 @@ script songlist_options_add_item
         return <...>
     endif
     re_orig_songlist_options_add_item <...> text_unfocus_color = @colores.opcion@ text_focus_color = @colores.opcion_foco@
+    @lista.menu_cancion@
     if GetScreenElementChildren id = songlist_options_vmenu
         GetArraySize <children>
         row = (<children> [ (<array_size> - 1) ])

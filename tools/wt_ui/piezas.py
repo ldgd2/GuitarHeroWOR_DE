@@ -11,6 +11,7 @@ Para anadir una pantalla: una funcion que reciba el Taller y una linea en PIEZAS
 """
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import json
 import re
@@ -49,7 +50,8 @@ def fuentes_q(ident: str) -> list[Path]:
 
 
 def carga_estilo(ident: str):
-    """Modulo con SCREENS, SHARED_DESCS, WT_DESCS, HALF y (si cambia alguna) PIEZAS."""
+    """Modulo con SCREENS, SHARED_DESCS, WT_DESCS, HALF, HUD_EXTRA, hud_desc y, si las cambia, PIEZAS, NO_USA y
+    wt_desc (retoca una plantilla que va entera)."""
     f = AQUI / "juegos" / ident / "estilo.py"
     if not f.is_file():
         return descs
@@ -78,9 +80,14 @@ class Taller:
 
     def __post_init__(self) -> None:
         self.estilo = carga_estilo(self.juego.id)
+        for n, props in getattr(self.estilo, "NO_USA", {}).items():     # propiedades que sus scripts no tocan
+            self.contrato[n] = [p for p in self.contrato[n] if p not in props]
 
     def recurso(self, e: PakEntry, nombre: str) -> None:
         self.recursos[nombre] = PakEntry(e.type, 0, qbkey(nombre), qbkey(nombre), 0, 0, e.data, 4096)
+
+    def con_prefijo(self, nombre: str) -> str:
+        return con_prefijo(nombre, self.juego.prefijo)
 
     def plantilla(self, nombre: str, *paks: str) -> bytes:
         return self.juego.plantilla(nombre, *paks, props=tuple(self.contrato.get(nombre, ()))).data
@@ -144,9 +151,24 @@ def con_props(data: bytes, aliases: dict[str, str]) -> bytes:
     return q.build()
 
 
+def zona_convertida(t: Taller, j: Juego, pak: bytes) -> None:
+    """El escenario de la ficha, en el hueco de WoR. Se guarda en .cache; la clave incluye el conversor entero."""
+    c = j.f["escenario"]
+    h = hashlib.sha1(pak + Path(zona.__file__).read_bytes() + c["hueco"].encode())
+    for f in ("venue_lights.py", "gh_scene.py", "wor_pak.py"):
+        h.update((ROOT / "tools" / "wtde2wor" / f).read_bytes())
+    dst = CACHE / f"zona_{j.id}_{h.hexdigest()[:16]}.bin"
+    if not dst.is_file():
+        data = zona.convierte(pak, c["zona"], c["hueco"], t.log)
+        dst.parent.mkdir(exist_ok=True)
+        for old in CACHE.glob(f"zona_{j.id}_*.bin"):
+            old.unlink()
+        dst.write_bytes(data)
+    t.archivos[f"data/zones/{c['hueco']}.pak.xen"] = dst.read_bytes()
+
+
 def escenario(t: Taller) -> None:
     """Menu principal y opciones en 3D: la zona, sus particulas y las plantillas que se dibujan en ella."""
-    import hashlib
     j = t.juego
     while True:
         c = j.f["escenario"]
@@ -163,17 +185,7 @@ def escenario(t: Taller) -> None:
     # los scripts usan las superficies y las camaras del escenario que se queda, sea de quien sea
     t.juego.f["escenario"], t.juego.f["camaras"] = c, j.f["camaras"]
     if t.zonas:
-        h = hashlib.sha1(pak + Path(zona.__file__).read_bytes() + c["hueco"].encode())
-        for f in ("venue_lights.py", "gh_scene.py", "wor_pak.py"):
-            h.update((ROOT / "tools" / "wtde2wor" / f).read_bytes())
-        dst = CACHE / f"zona_{j.id}_{h.hexdigest()[:16]}.bin"
-        if not dst.is_file():
-            data = zona.convierte(pak, c["zona"], c["hueco"], t.log)
-            dst.parent.mkdir(exist_ok=True)
-            for old in CACHE.glob(f"zona_{j.id}_*.bin"):
-                old.unlink()
-            dst.write_bytes(data)
-        t.archivos[f"data/zones/{c['hueco']}.pak.xen"] = dst.read_bytes()
+        zona_convertida(t, j, pak)
     for n in c["particulas"]:
         t.archivos[f"qb/{n}.qb.xen"] = j.qb_global(n)
     for n in c["plantillas"]:
@@ -304,9 +316,10 @@ PIEZAS: dict[str, Pieza] = {
     "carga": Pieza("Pantalla de carga", carga, ("wt_loading",)),
     "creador": Pieza("Eleccion y creador de rockero", _pantalla("pak/cas_ui.pak.xen", recursos=CUERO), ("wt_creator",),
                      necesita=("fuentes", "dialogos")),
-    "sala": Pieza("Sala de banda", _pantalla("pak/band_lobby.pak.xen", recursos=CUERO), ("wt_lobby",),
+    "sala": Pieza("Sala de banda", _pantalla("pak/band_lobby.pak.xen", recursos=CUERO), ("wt_lobby", "wt_sala_columna"),
                   necesita=("fuentes", "escenario", "dialogos")),
-    "lista": Pieza("Lista de canciones", _pantalla("pak/songlist.pak.xen", recursos=CUERO), ("wt_setlist",), necesita=("fuentes",),
+    "lista": Pieza("Lista de canciones", _pantalla("pak/songlist.pak.xen", recursos=CUERO), ("wt_setlist", "wt_lista_iconos"),
+                   necesita=("fuentes",),
                    parte="setlist"),
     "fallo": Pieza("Cancion no superada",
                    _pantalla("pak/fail_song.pak.xen",
@@ -316,7 +329,7 @@ PIEZAS: dict[str, Pieza] = {
                         necesita=("fuentes",)),
     "estadisticas": Pieza("Estadisticas y marcadores", _pantalla("pak/song_summary_details.pak.xen", recursos=CUERO),
                           necesita=("fuentes",)),
-    "hud": Pieza("Medidores durante la cancion", hud, ("wt_hud",), necesita=("fuentes",), parte="hud"),
+    "hud": Pieza("Medidores durante la cancion", hud, ("wt_hud", "wt_hud_caja"), necesita=("fuentes",), parte="hud"),
 }
 
 
@@ -338,9 +351,26 @@ def rellena(src: str, f: dict, donde: str) -> str:
     return MARCA.sub(val, src)
 
 
+def idiomas(j: Juego) -> None:
+    """[idiomas] de la ficha: clave de un texto del disco -> lista con ese texto en los cinco idiomas de WoR."""
+    for n, clave in j.f.get("idiomas", {}).items():
+        if not clave.startswith("["):
+            de = j
+            while True:
+                try:
+                    out = mod_carga.en_idiomas(de, clave)
+                    break
+                except Falta:
+                    if de.base is None:
+                        raise
+                    de = de.base
+            j.f["idiomas"][n] = "[ " + " ".join(f'w"{x}"' for x in out) + " ]"
+
+
 def scripts(t: Taller, hechas: set[str]) -> None:
     """wt_*.q -> qb/. Los de una pieza que falta no se compilan; sus globales quedan definidas y apagadas."""
     import qbc
+    idiomas(t.juego)
     fuera = {s for n, p in PIEZAS.items() if n not in hechas for s in p.scripts}
     apagados = {x for n, p in PIEZAS.items() if n not in hechas for x in p.apaga}
     restos = []
@@ -397,6 +427,10 @@ def prefija_datos(t: Taller) -> None:
                             *propios_de(t.juego.id, "estilo.py"))
                 for m in re.findall(r"\b(?:re_)?wt_\w+", f.read_text(encoding="utf-8"))} | set(t.recursos) | set(t.alias)
     nuevo = {n: con_prefijo(n, p) if PROPIO.match(n) else f"{p}_{t.alias.get(n, n)}" for n in palabras}
+    # las plantillas que van enteras piden las letras del juego por su nombre de alli
+    for f in FUENTES:
+        if f in nuevo:
+            nuevo |= {n: nuevo[f] for n in t.juego.nombres(f) if n not in nuevo}
     claves = {struct.pack(">I", qbkey(a)): struct.pack(">I", qbkey(b)) for a, b in nuevo.items()}
 
     def cambia(d: bytes) -> bytes:
@@ -419,8 +453,9 @@ def prefija_datos(t: Taller) -> None:
 
 def actualiza_contrato(j: Juego) -> None:
     """Con World Tour como origen: que propiedades de sus plantillas usan los wt_*.q."""
-    palabras = {w.lower() for p in AQUI.glob("wt_*.q") for w in re.findall(r"\w+", p.read_text(encoding="utf-8"))
-                if "_" in w}
+    # la ficha tambien lleva trozos de script ([lista], [aviso]...)
+    palabras = {w.lower() for p in (*AQUI.glob("wt_*.q"), AQUI / "juegos" / f"{j.id}.toml") for w in re.findall(r"\w+", p.read_text(encoding="utf-8"))
+                if "_" in w} - {"title_text"}       # etiqueta de songlist_options (WoR), no propiedad
     sitios = {descs.HUD_PAK: descs.HUD_DESCS, "ZONES/z_frontend.pak.xen": j.f["escenario"]["plantillas"],
               **{descs.SCREENS[r][0]: v for r, v in descs.WT_DESCS.items()}}
     new = {}

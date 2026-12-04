@@ -51,12 +51,7 @@ script setup_band_hud
     else
         re_wt_meter_band parent = <hud_container>
     endif
-    gamemode_gettype
-    if (<type> = quickplay)
-        if ScreenElementExists id = hud_star_meter_id
-            hud_star_meter_id :SE_SetProps hide
-        endif
-    endif
+    re_wt_hud_caja num = <num_players_shown>
 endscript
 
 // aguja, luces y color del fondo segun la salud (0..2)
@@ -78,7 +73,7 @@ endscript
 script re_wt_meter_solo
     CreateScreenElement {
         type = descinterface desc = "solo_play_rock_meter" id = re_wt_meter parent = <parent>
-        pos = (-20.0, 402.0) just = [ left top ] z_priority = 5
+        pos = @hud.solo@ just = [ left top ] z_priority = 5
     }
     GetFirstPlayer
     GetPlayerInfo <player> hud_id
@@ -95,13 +90,13 @@ script re_wt_meter_solo
             { type = screenelementconditionalint desc_id = re_wt_meter property = wt_streak_alpha value_range = [ 25 1000000 ] }
         ]
     }
-    re_wt_meter :Obj_SpawnScript re_wt_bulbs params = { solo = 1 size = 0.3 }
+    re_wt_meter :Obj_SpawnScript re_wt_bulbs params = { solo = 1 size = @hud.bombilla_solo@ }
 endscript
 
 script re_wt_meter_band
     CreateScreenElement {
         type = descinterface desc = "band_meter" id = re_wt_meter parent = <parent>
-        pos = (-76.0, 8.0) just = [ left top ] z_priority = 11
+        pos = @hud.banda@ just = [ left top ] z_priority = 11
     }
     AttachHudWidget {
         input = { value = band1_score }
@@ -114,10 +109,6 @@ script re_wt_meter_band
             { type = seinttostring desc_id = re_wt_meter property = streak_number_text }
             { type = screenelementconditionalint desc_id = re_wt_meter property = wt_streak_alpha value_range = [ 25 1000000 ] }
         ]
-    }
-    AttachHudWidget {
-        input = { value = band1_multiplier }
-        output = { type = seinttostring desc_id = re_wt_meter property = multiplier_text }
     }
     re_wt_meter :SE_SetProps band_hud_instrument_p1_alpha = 0.0 band_hud_instrument_p2_alpha = 0.0 band_hud_instrument_p3_alpha = 0.0 band_hud_instrument_p4_alpha = 0.0
     re_wt_meter :SE_SetProps band_hud_instrument_glow_p1_alpha = 0.0 band_hud_instrument_glow_p2_alpha = 0.0 band_hud_instrument_glow_p3_alpha = 0.0 band_hud_instrument_glow_p4_alpha = 0.0
@@ -359,6 +350,7 @@ script re_wt_mult
         GetPlayerInfo <player> multiplier
         if NOT (<multiplier> = <old_m>)
             re_wt_mult_number m = <multiplier>
+            @hud.al_multiplicar@
             old_m = <multiplier>
         endif
         changed = 0

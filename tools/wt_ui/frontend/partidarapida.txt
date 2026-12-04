@@ -9,11 +9,11 @@ camara     = mano_a_mano
 titulo     = qs 0xfabdce2b        # PARTIDA RAPIDA
 
 [opcion]
-texto    = "UN JUGADOR"
+texto    = "SINGLE PLAYER" | "UN JUGADOR" | "UN JOUEUR" | "EIN SPIELER" | "UN GIOCATORE"
 elegir   = main_menu_select_quickplay
 
 [opcion]
-texto    = "BANDA"
+texto    = "BAND" | "BANDA" | "GROUPE" | "BAND" | "BAND"
 elegir   = main_menu_select_band_lobby lobby_mode = quickplay
 
 [opcion]

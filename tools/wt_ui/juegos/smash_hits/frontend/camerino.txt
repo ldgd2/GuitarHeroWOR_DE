@@ -1,0 +1,25 @@
+# Submenu CAMERINO (Backstage)
+
+[pantalla]
+nombre     = camerino
+padre      = mainmenu
+superficie = guitarrista
+camara     = opciones
+titulo     = "BACKSTAGE" | "CAMERINO" | "COULISSES" | "BACKSTAGE" | "BACKSTAGE"
+fuente        = fontgrid_text_a6
+fuente_foco   = fontgrid_text_a6_fire
+color         = 203 151 51 255
+color_foco    = 206 197 161 255
+
+[opcion]
+texto    = qs 0x432d47e2        # CREADOR DE ROCKEROS
+elegir   = main_menu_select_cas
+zona_wor = si
+
+[opcion]
+texto    = "DOWNLOADS" | "DESCARGAS" | "TÉLÉCHARG." | "DOWNLOADS" | "DOWNLOAD"
+elegir   = main_menu_select_music_store
+
+[opcion]
+texto    = qs 0x624c597d        # MIS COSAS
+elegir   = main_menu_select_hall_of_records

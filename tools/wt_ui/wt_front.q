@@ -155,6 +155,10 @@ script re_wt_frontend_item text = w"" rgba = [ 100 88 71 255 ] handlers = [ ] po
     return item_id = <id>
 endscript
 
+// todas las filas puestas (los juegos con menu plano las reparten aqui)
+script re_wt_front_done
+endscript
+
 // foco: letras en llamas (retail_menu_focus de WT); sin foco: marron de WT
 script re_wt_front_focus
     Obj_GetID

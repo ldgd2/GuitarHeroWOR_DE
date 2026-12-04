@@ -1,9 +1,11 @@
 """Simula los otros juegos de la familia a partir de World Tour: se le quita lo que, segun las listas de nombres del SDK,
 cada juego no tiene. Comprueba que con World Tour de base salen todas las piezas y que sin el solo caen las afectadas.
+Smash Hits tiene aspecto propio y se prueba con sus archivos.
 
-    set GHWT_DATA=<carpeta de World Tour>  &&  python tools/wt_ui/tests/test_juegos.py
+    set GHWT_DATA=<carpeta de World Tour>  &&  set GHSH_DATA=<carpeta de Smash Hits>  &&  python tools/wt_ui/tests/test_juegos.py
 """
 import os
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -12,15 +14,13 @@ sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).res
 import piezas  # noqa: E402
 from juego import Juego, reconoce  # noqa: E402
 from port_ghwt_ui import WOR_DATA, load_keys  # noqa: E402
-from wor_pak import read_pak  # noqa: E402
+from qb_io import QbArray, QbFile, QbStruct  # noqa: E402
+from wor_pak import dechnk, read_pak  # noqa: E402
 
-WT = os.environ.get("GHWT_DATA")
+WT, SH = os.environ.get("GHWT_DATA"), os.environ.get("GHSH_DATA")
 PAUSA = {"menu_pause_bg", "menu_pause_bg_overlay"}
 NO_TIENE = {
     "metallica": PAUSA | {"new_bio_bg", "setlist_B_list_divider_R", "song_complete_leather_shape"},
-    "smash_hits": PAUSA | {"dialog_bg_menu", "dialog_fail_BG", "new_bio_bg", "new_bio_textbg", "scrolling_bar_bg",
-                           "setlist_B_BG_runnerL", "setlist_B_BG_runnerR", "song_complete_leather_shape",
-                           "leather_strips_title"},
     "van_halen": PAUSA | {"fontgrid_text_A11_Large", "new_bio_bg", "setlist_B_BG_runnerL", "setlist_B_BG_runnerR",
                           "setlist_B_list_divider_R", "song_complete_leather_shape", "leather_strips_title"},
 }
@@ -55,9 +55,7 @@ class Juegos(unittest.TestCase):
                 self.assertTrue(t.juego.prestado)
 
     def test_sin_base(self):
-        caen = {"metallica": {"escenario", "pausa", "creador", "sala", "lista", "resultados", "estadisticas"},
-                "smash_hits": {"escenario", "dialogos", "pausa", "creador", "sala", "lista", "fallo", "resultados",
-                               "estadisticas"}}
+        caen = {"metallica": {"escenario", "pausa", "creador", "sala", "lista", "resultados", "estadisticas"}}
         for i, malas in caen.items():
             with self.subTest(i):
                 t, estado = self.haz(Recortado(i, Path(WT)))
@@ -87,6 +85,61 @@ class Juegos(unittest.TestCase):
         # lo que las plantillas piden esta en el pak con el nombre nuevo
         self.assertFalse(any(piezas.qbkey("wt_dialog_bg").to_bytes(4, "big") in d for r, d in o.archivos.items()
                              if r.startswith("qb/uidesc_")))
+
+    @unittest.skipUnless(SH, "falta GHSH_DATA")
+    def test_smash_hits(self):
+        """Sale entero de su disco y no se queda ningun nombre de World Tour ni imagen sin dueno."""
+        self.assertEqual(reconoce(Path(SH)), "smash_hits")
+        t, estado = self.haz(Juego("smash_hits", Path(SH)))
+        self.assertFalse({k: v for k, v in estado.items() if v})
+        self.assertFalse(t.juego.prestado)
+        tema = {e.name for e in read_pak(t.archivos["data/pak/ghsh_frontend.pak.xen"])[0]}
+        estilo = (piezas.AQUI / "juegos/smash_hits/estilo.py").read_text(encoding="utf-8")
+        textura = piezas.qbkey("texture")
+        propias = {piezas.qbkey("ghsh_" + n[3:]): n for n in re.findall(r'"(wt_\w+)"', estilo)}
+
+        def texturas(v):
+            if isinstance(v, QbStruct):
+                for m in v.members:
+                    if m.name == textura and isinstance(m.value, int):
+                        yield m.value
+                    yield from texturas(m.value)
+            elif isinstance(v, QbArray):
+                for x in v.values:
+                    yield from texturas(x)
+
+        def vistas(n):
+            p = {m.name: m.value for m in n.p.members} if n.p else {}
+            if p.get(piezas.qbkey("alpha"), 1) == 0 or p.get(piezas.qbkey("hiddenlocal")) == piezas.qbkey("true"):
+                return
+            if isinstance(p.get(textura), int):
+                yield p[textura]
+            for h in n.kids():
+                yield from vistas(h)
+
+        comunes = {e.name for e in read_pak(t.archivos["data/pak/ui_shared.pak.xen"])[0]}
+
+        def mira(donde, qb, hay):
+            for i in QbFile(qb).items:
+                for k in texturas(i.value):
+                    if k in propias:
+                        self.assertIn(k, hay, f"{donde}: no esta la imagen {propias[k]}")
+
+        for r, d in t.archivos.items():
+            if r.startswith("qb/uidesc_"):
+                mira(r, d, tema)
+            elif r.startswith("data/pak/") and "ui_shared" not in r and "frontend" not in r:
+                ents = read_pak(dechnk(d))[0]
+                hay = tema | {e.name for e in ents}
+                for e in ents:
+                    if e.type == piezas.qbkey(".qb"):
+                        mira(r, e.data, hay)
+                # las que van enteras del disco: todas sus imagenes a la vista, no solo las nuestras
+                for n in piezas.descs.WT_DESCS.get(r[5:], []):
+                    claves = {piezas.qbkey("uidesc_" + x) for x in (n, "ghsh_" + n)}
+                    d = next(e.data for e in ents if e.type == piezas.qbkey(".qb") and e.name in claves)
+                    faltan = set(vistas(piezas.descs.Desc(d).root)) - hay - comunes
+                    self.assertFalse({hex(k) for k in faltan}, n)
 
     def test_sin_letras_solo_imagenes(self):
         j = Recortado("van_halen", Path(WT))

@@ -143,6 +143,7 @@ endscript
 
 script main_menu_finalize
     if ($re_wt_shell_on = 1)
+        re_wt_front_done
         return
     endif
     re_orig_main_menu_finalize <...>
@@ -193,6 +194,8 @@ script task_menu_default_anim_in base_name = "none"
         skip = $re_wt_zone_swapped
         if (<base_name> = "mainmenu")
             skip = $re_wt_menu_enable
+        elseif (($re_wt_plano = 1) and ($re_wt_shell_on = 1))
+            skip = 1        // su lista tapa el escenario: no hay camara que esperar
         endif
         if (<skip> = 1)
             Change menu_camera_finished = 1

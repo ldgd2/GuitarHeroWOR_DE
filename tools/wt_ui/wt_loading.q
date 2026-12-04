@@ -14,6 +14,8 @@ int re_wt_loading_song = 0       // 1 = la carga es de una cancion: el dibujado 
 int re_wt_loading_stop = 0       // 1 = dibujado parado por nosotros
 int re_wt_loading_full = 0       // 1 = el video ya ha llegado al final
 
+@carga.declara@
+
 hook create_loading_screen destroy_loading_screen songlist_continue_for_quickplay
 
 script create_loading_screen loading_screen_type = static
@@ -99,6 +101,7 @@ script re_wt_loading_show
     re_wt_loading_hide
     Change re_wt_loading_on = 1
     Change re_wt_loading_full = 0
+    @carga.al_empezar@
     if ($re_wt_loading_song = 0)
         re_wt_loading_freeze
     endif
@@ -131,7 +134,7 @@ endscript
 // textos: "Cargando" es el de WoR; los consejos no los tiene y van en el tema en los cinco idiomas (re_lang_boot)
 script re_wt_loading_texts
     font = fontgrid_text_a6
-    font_foot = fontgrid_text_a8
+    font_foot = @carga.letra_pie@
     if ($re_wt_fonts_loaded = 0)
         font = fontgrid_title_a1
         font_foot = fontgrid_title_a1
@@ -161,18 +164,21 @@ script re_wt_loading_texts
         fit_width = wrap
         fit_height = #0x044f94fb   // scale down if larger
         line_spacing = 0.8
+        @carga.sombra@
     }
     CreateScreenElement {
         type = TextBlockElement
         parent = re_wt_load_front
         font = <font_foot>
         text = qs(0xfab8f6e7)
-        rgba = [ 0 0 0 215 ]
+        rgba = @carga.color_pie@
+        @carga.sombra@
         dims = @carga.tam_pie@
         pos = @carga.pos_pie@
         just = [ left top ]
         internal_just = [ center center ]
         internal_scale = @carga.escala_pie@
+        @carga.ajuste_pie@
     }
 endscript
 
@@ -203,9 +209,10 @@ script re_wt_loading_play
         Wait 1 gameframe ignoreslomo
     repeat 600
     if ($re_wt_loading_on = 1)
-        // sin bucle: al acabar se queda en el ultimo fotograma, como en World Tour
-        PlayMovie buffer_slot = 0 textureslot = 2 texturepri = 200000 no_looping
+        // World Tour va sin bucle: al acabar se queda en el ultimo fotograma
+        PlayMovie buffer_slot = 0 textureslot = 2 texturepri = 200000 @carga.bucle@
         SpawnScriptNow re_wt_loading_count
+        @carga.al_poner@
         Wait @carga.texto_s@ seconds ignoreslomo
         if ScreenElementExists id = re_wt_load_front
             re_wt_load_front :SE_SetProps alpha = 1.0 time = 0.2

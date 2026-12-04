@@ -10,8 +10,5 @@ prefijo = "ghm"
 hereda = "world_tour"
 reconocer = ["z_forum", "z_donnington", "z_tushino", "z_stone", "z_icecave", "z_meadowlands", "z_justice"]
 
-[textos]
-entrada = "PULSA UN BOTÓN PARA EMPEZAR"
-
 # nombre de World Tour = nombre en este juego (o varios, por orden de preferencia)
 [nombres]

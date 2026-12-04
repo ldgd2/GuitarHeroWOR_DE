@@ -1,16 +1,128 @@
-# Guitar Hero: Smash Hits / Greatest Hits. Hecha con ghsmash_keys.txt (tools/ghsdk), SIN probar con sus archivos.
-#
-# No tiene con el mismo nombre: dialog_bg_menu, menu_pause_bg, menu_pause_bg_overlay, dialog_fail_BG, new_bio_bg,
-# new_bio_textbg, scrolling_bar_bg, setlist_B_BG_runnerL, setlist_B_BG_runnerR, song_complete_leather_shape,
-# leather_strips_title. Trae fuentes propias (fontgrid_denim_title, fontgrid_denim_bold, fontgrid_bordello): para usarlas
-# basta con ponerlas en [nombres].
+# Guitar Hero: Smash Hits / Greatest Hits. Aspecto propio: sus plantillas, scripts y menus estan en juegos/smash_hits/.
+# Aqui, solo lo que cambia respecto a World Tour.
 nombre = "Guitar Hero: Smash Hits"
 tema = "GH_SmashHits"
 prefijo = "ghsh"
 hereda = "world_tour"
 reconocer = ["z_amazon", "z_atlantis", "z_greatwall", "z_sphinx", "z_quebec", "z_icecap"]
 
-[textos]
-entrada = "PULSA UN BOTÓN PARA EMPEZAR"
+[idiomas]
+entrada = "ea5afc2b"            # ¡PULSA UN BOTÓN PARA DARLE CAÑA!
+lista = "3c1b3ab6"              # REPERTORIO
 
+# nombre de World Tour = nombre en este juego
 [nombres]
+fontgrid_text_a6 = "fontgrid_bordello"
+fontgrid_text_a6_fire = "fontgrid_bordello"
+fontgrid_text_A11_Large = "fontgrid_denim_title"
+fontgrid_title_a1 = "fontgrid_denim_title"
+fontgrid_text_a10 = "fontgrid_denim_title"
+fontgrid_text_a11 = "fontgrid_denim_bold"
+
+[menu]
+plano = 1
+
+[colores]
+fila = "[ 203 151 51 255 ]"
+fila_no = "[ 112 98 78 255 ]"
+fila_oscura = "[ 203 151 51 255 ]"
+foco = "[ 206 197 161 255 ]"
+creador = "[ 203 151 51 255 ]"
+emergente = "[ 203 151 51 255 ]"
+sala = "[ 203 151 51 255 ]"
+opcion = "[ 203 151 51 255 ]"
+opcion_foco = "[ 206 197 161 255 ]"
+estrella = "[ 255 255 255 255 ]"
+# las dos estrellas que giran a los lados de la opcion elegida (wt_front.q)
+[fx]
+foco = "re_wt_hl_on id = <id>"
+sin_foco = "re_wt_hl_off id = <id>"
+
+[sala]
+filas = 4
+frente = [-0.573571, 0.0, -0.819161]    # el giro de sus puntos Waypoint_Player*_Start
+al_crear = "SpawnScriptNow re_wt_lobby_band"
+al_actualizar = "re_wt_lobby_column submenu_index = <submenu_index> count = <array_size>"
+
+[creador]
+perfiles = [229.0, 181.0]
+
+[aviso]
+al_crear = "RunScriptOnScreenElement id = dialog_box_desc_id re_wt_bg2_swap"
+
+[lista]
+fila = '\\L%t: \\c9%a'
+fila_ano = '\\L%t: \\c9%a'
+foco = '\\L%t: %a'
+foco_ano = '\\L%t: %a'
+alto_foco = 150
+menu_cancion = "re_wt_options_title"
+icono_fila = ""                         # como en el original, solo la cancion elegida ensena su icono
+icono_foco = "re_wt_song_icon_focus id = <id> ui_struct = <ui_struct> info = <info>"
+foco_props = ""
+fondo = ""
+al_crear = "RunScriptOnScreenElement id = songlist re_wt_bg2_swap"
+
+[hud]
+al_multiplicar = "re_wt_mult_color m = <multiplier> sp = <star_power_used>"
+solo = [10.0, -14.2]
+banda = [-50.0, 8.0]
+bombilla_solo = 1.0
+
+# Icono de cada cancion en la lista. Las del propio Smash Hits llevan el del juego del que salieron (su lista lo dice);
+# las demas, el de su campo `game` (mods/songs/<juego>/<cancion>/*.toml). Los icon_gh* ya los trae Warriors of Rock.
+[iconos]
+"Guitar Hero" = "icon_allgh_1"
+"Guitar Hero II" = "icon_allgh_2"
+"Guitar Hero 2" = "icon_allgh_2"
+"Guitar Hero Encore: Rocks the 80s" = "icon_allgh_80"
+"Guitar Hero: Rocks the 80s" = "icon_allgh_80"
+"Guitar Hero III" = "icon_allgh_3"
+"Guitar Hero 3" = "icon_allgh_3"
+"Guitar Hero III: Legends of Rock" = "icon_allgh_3"
+"Guitar Hero: Aerosmith" = "icon_allgh_a"
+"Guitar Hero World Tour" = "icon_ghwt"
+"Guitar Hero: World Tour" = "icon_ghwt"
+"Guitar Hero: Metallica" = "icon_ghm"
+"Guitar Hero Metallica" = "icon_ghm"
+"Guitar Hero: Smash Hits" = "icon_ghsh"
+"Guitar Hero Smash Hits" = "icon_ghsh"
+"Guitar Hero: Greatest Hits" = "icon_ghgh"
+"Guitar Hero: Van Halen" = "icon_ghvh"
+"Guitar Hero Van Halen" = "icon_ghvh"
+"Guitar Hero 5" = "icon_gh5"
+"Band Hero" = "icon_bh"
+"Guitar Hero: Warriors of Rock" = "icon_gh6"
+
+# el muelle de carga, detras de la sala de banda
+[escenario]
+zona = "z_soundcheck"
+hueco = "Z_Screenshot"
+particulas = []
+plantillas = []
+
+[camaras.sala]
+pos = [-1.93601, 1.26435, 16.5703]
+giro = [0.039439, 0.287524, -0.011849]
+
+[carga]
+video = "MOVIES/BIK/loading_gh.bik.xen"
+texto_s = 0.3
+color = "[ 203 151 51 255 ]"
+pos = [135.0, 600.8]
+tam = [1024.0, 80.0]
+escala = 0.8
+pos_pie = [524.7, 113.4]
+tam_pie = [252.0, 45.5]
+escala_pie = 0.7
+letra_pie = "fontgrid_text_A11_Large"
+color_pie = "[ 206 197 168 255 ]"
+sombra = "use_shadow = true shadow_rgba = [ 20 20 20 255 ] shadow_offs = (3.0, 3.0)"
+bucle = ""
+minimo_s = 2.0
+ajuste_pie = "fit_width = #0xd87251d6 fit_height = #0x044f94fb"
+declara = "int re_wt_loading_video = 0"
+al_empezar = "Change re_wt_loading_video = 0"
+al_poner = "Change re_wt_loading_video = 1"
+consejos = ["c2870c9f", "f426c70a", "77af5d27", "1b9926de", "2c206f73", "0172c973", "95c81309", "5e9a9d78", "13ab031d",
+            "25ed2967", "268feb71", "697a4956", "97f33c79", "857ed25c", "066bfa3d", "713f15be"]

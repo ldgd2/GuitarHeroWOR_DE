@@ -16,6 +16,7 @@
 #include <vector>
 #include <map>
 #include <set>
+#include <unordered_map>
 #include <unordered_set>
 
 #include <toml++/toml.hpp>
@@ -594,15 +595,19 @@ size_t ModManager::ApplyOverrides(const ResolveBaseFn& resolve_base) {
       const uint32_t hdr = Be32(&toc[8]);
       int patched = 0;
       std::vector<std::array<uint32_t, 5>> added;
+      std::unordered_map<uint32_t, uint32_t> toc_index;
+      toc_index.reserve(count);
+      for (uint32_t i = 0; i < count && hdr + (i + 1) * 0x14 <= toc.size(); ++i) {
+        toc_index[Be32(&toc[hdr + i * 0x14])] = i;
+      }
+      std::unordered_set<uint32_t> patched_keys;
       for (auto& r : injected_) {
         std::string rel = ToLower(r.guest_path);
         if (rel.rfind("data\\", 0) == 0) rel = rel.substr(5);
         if (rel.rfind("compressed\\", 0) == 0) rel = rel.substr(11);
         const uint32_t key = QbKey(rel);
-        bool found = false;
-        for (uint32_t i = 0; i < count && hdr + (i + 1) * 0x14 <= toc.size(); ++i) {
-          if (Be32(&toc[hdr + i * 0x14]) == key) { found = true; break; }
-        }
+        auto tit = toc_index.find(key);
+        const bool found = (tit != toc_index.end());
         // Zonas que no estan en la tabla (venues importados): el juego no sabe cuanto leer de ellas y
         // las grandes (~30 MB) lo cierran al arrancar. Se anaden como las de WoR: sin comprimir
         // (flags 0, tamano = tamano del archivo) o CHNK (flags 3, bloques, primer bloque).
@@ -618,21 +623,73 @@ size_t ModManager::ApplyOverrides(const ResolveBaseFn& resolve_base) {
           TRACE("[ModManager]   compress.toc: anade " << rel << " (" << (chunks ? "CHNK" : "sin comprimir") << ")");
           continue;
         }
-        if (!r.replaced) continue;
-        for (uint32_t i = 0; i < count && hdr + (i + 1) * 0x14 <= toc.size(); ++i) {
-          uint8_t* e = &toc[hdr + i * 0x14];
-          if (Be32(e) != key) continue;
-          uint32_t dec = 0, chunks = 0, first = 0, fsize = 0;
-          if (ScanChnk(r.host_path, &dec, &chunks, &first, &fsize)) {
-            PutBe32(e + 4, dec);
-            PutBe32(e + 8, fsize);
-            PutBe32(e + 12, (Be32(e + 12) & 0xFFFF0000u) | (chunks & 0xFFFFu));
-            PutBe32(e + 16, first);
-            ++patched;
-            TRACE("[ModManager]   compress.toc: " << rel << " dec=" << dec << " comp=" << fsize
-                  << " bloques=" << chunks);
+        if (!r.replaced || !found) continue;
+        uint8_t* e = &toc[hdr + tit->second * 0x14];
+        uint32_t dec = 0, chunks = 0, first = 0, fsize = 0;
+        if (ScanChnk(r.host_path, &dec, &chunks, &first, &fsize)) {
+          PutBe32(e + 4, dec);
+          PutBe32(e + 8, fsize);
+          PutBe32(e + 12, (Be32(e + 12) & 0xFFFF0000u) | (chunks & 0xFFFFu));
+          PutBe32(e + 16, first);
+          patched_keys.insert(key);
+          ++patched;
+          TRACE("[ModManager]   compress.toc: " << rel << " dec=" << dec << " comp=" << fsize
+                << " bloques=" << chunks);
+        }
+      }
+      // Auto-reparacion nativa de assets base: si algun archivo en assets/data/ fue reempaquetado
+      // o difiere del compress.toc.xen original (p. ej. zones/z_in_game.pak.xen), corregimos su
+      // entrada automaticamente sin depender de ningun mod externo.
+      {
+        const auto assets_data = re_wor::core::get_assets_directory() / "data";
+        std::error_code aec;
+        for (auto it = std::filesystem::recursive_directory_iterator(assets_data, aec);
+             !aec && it != std::filesystem::recursive_directory_iterator(); it.increment(aec)) {
+          if (it->is_directory(aec)) {
+            const std::string dname = ToLower(it->path().filename().string());
+            if (dname == "mods" || dname == "mod") it.disable_recursion_pending();
+            continue;
           }
-          break;
+          if (!it->is_regular_file(aec)) continue;
+          std::string rel = ToLower(GuestKey(std::filesystem::relative(it->path(), assets_data, aec)));
+          if (rel.rfind("compressed\\", 0) == 0) rel = rel.substr(11);
+          const uint32_t key = QbKey(rel);
+          if (patched_keys.count(key)) continue;
+          auto tit = toc_index.find(key);
+          if (tit == toc_index.end()) continue;
+          uint8_t* e = &toc[hdr + tit->second * 0x14];
+          const uint32_t t_dec = Be32(e + 4);
+          const uint32_t t_comp = Be32(e + 8);
+          const uint32_t t_flg = Be32(e + 12);
+          const uint32_t t_chunks = t_flg & 0xFFFFu;
+          const uint32_t t_first = Be32(e + 16);
+          const uint64_t fsz = it->file_size(aec);
+          if (aec) continue;
+          // Los archivos originales de Xbox 360 tienen relleno de sector (<= 0x8000 bytes).
+          if (fsz >= t_comp && fsz < static_cast<uint64_t>(t_comp) + 0x8000ull) continue;
+          uint32_t dec = 0, chunks = 0, first = 0, fsize = 0;
+          if (ScanChnk(it->path(), &dec, &chunks, &first, &fsize)) {
+            if (dec != t_dec || chunks != t_chunks || (t_chunks > 1 && first != t_first) ||
+                fsize < t_comp || fsize >= t_comp + 0x8000u) {
+              PutBe32(e + 4, dec);
+              PutBe32(e + 8, fsize);
+              PutBe32(e + 12, ((t_flg & 0xFFFF0000u) ? (t_flg & 0xFFFF0000u) : 0x30000u) | (chunks & 0xFFFFu));
+              PutBe32(e + 16, first);
+              patched_keys.insert(key);
+              ++patched;
+              TRACE("[ModManager]   compress.toc (auto-reparado base): " << rel << " dec=" << dec
+                    << " comp=" << fsize << " bloques=" << chunks);
+            }
+          } else if (t_chunks > 0 && fsz > 0) {
+            const uint32_t sz32 = static_cast<uint32_t>(fsz);
+            PutBe32(e + 4, sz32);
+            PutBe32(e + 8, sz32);
+            PutBe32(e + 12, 0u);
+            PutBe32(e + 16, 0u);
+            patched_keys.insert(key);
+            ++patched;
+            TRACE("[ModManager]   compress.toc (auto-reparado base sin comprimir): " << rel << " tam=" << sz32);
+          }
         }
       }
       // Las entradas van ordenadas por clave (el juego busca en binario); hay sitio libre tras la ultima.

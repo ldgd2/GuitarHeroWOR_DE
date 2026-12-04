@@ -112,6 +112,19 @@ PS_REMAP = {0x852105C8: {11: (0, 1, 2, 5, 6, 7, 8)}, 0xACD09A98: {11: (0, 1, 2, 
 #   franjas (publico del menu de WT). Valores de Z_RiotHouse y Z_EpicStage.
 VS_ADD = {0xF76185AD: {4: ((1.0, 0.0, 0.0, 0.0), (0.0, 1.0, 0.0, 0.0))}}
 
+# Plantillas de Smash Hits que WoR no tiene (sus mallas no se dibujan) -> la equivalente.
+#   f7541074: textura x mapa de luces, con el mapa en el juego de UV 2 y un color de mas que siempre es blanco. Es
+#   e0ab9772, que lo lee del juego "lightmap 1". Comparten los mismos mapas de luces.
+TPL_ALIAS = {0xF7541074: 0xE0AB9772}
+PS_REMAP[0xF7541074] = {2: (0,)}
+
+
+def _flags_alias(tpl: int, f: int) -> int:
+    """Flags del sMesh (ya de WoR) de una malla cuya plantilla esta en TPL_ALIAS: el juego de UV 2 pasa a lightmap 1."""
+    if tpl == 0xF7541074 and f & (1 << 18) and not f & (1 << 26):
+        return f & ~(1 << 18) | 1 << 26
+    return f
+
 
 def _wor_flags(f: int) -> int:
     """WT marca los juegos de UV/lightmap con el bit 'sin comprimir' (17,19,..,27); WoR, con el bit de debajo
@@ -153,12 +166,39 @@ def _wor_materials(wt: bytes, L: Layout) -> bytes:
     o = L.mat_start + 16
     mats = []
     for _c, _t, sz in materials(wt, L):
-        mats.append(_wor_material(wt[o:o + sz]))
+        m = bytearray(_wor_material(wt[o:o + sz]))
+        struct.pack_into(">I", m, 0x70, TPL_ALIAS.get(_t, _t))
+        mats.append(bytes(m))
         o += sz
     body = b"".join(mats)
     head = bytearray(wt[L.mat_start:L.mat_start + 16])
     struct.pack_into(">I", head, 4, 16 + len(body))
     return bytes(head) + body
+
+
+def _smesh_de_ghsh(m: bytes) -> bytes:
+    """Smash Hits: escena de WT con la ficha de malla de 144 bytes (los mismos datos, en otro sitio) -> ficha de WT."""
+    out = bytearray(WT_SMESH)
+    U = lambda x: struct.unpack_from(">I", m, x)[0]
+    out[0:16] = m[0:16]
+    struct.pack_into(">I", out, 0x10, U(0x10))          # vertices
+    struct.pack_into(">I", out, 0x24, U(0x24))          # flags
+    out[0x2B] = m[0x2B]                                 # stride
+    struct.pack_into(">I", out, 0x2C, U(0x44))
+    struct.pack_into(">I", out, 0x34, U(0x4C))          # material
+    out[0x44:0x48] = m[0x5C:0x60]                       # caras, vertices
+    struct.pack_into(">I", out, 0x50, U(0x68))
+    struct.pack_into(">II", out, 0x58, U(0x2C), U(0x7C))    # caras, bloque con pesos
+    struct.pack_into(">I", out, 0x64, U(0x84))
+    return bytes(out)
+
+
+def _smeshes(wt: bytes, L: Layout) -> tuple[list[bytes], int]:
+    """(fichas de malla con la disposicion de WT, tamano de cada una en el archivo)"""
+    o, n = L.scene + L.off_mesh, L.mesh_count
+    if n and u32(wt, L.scene + 0x8C) == L.off_mesh + n * WOR_SMESH:         # 0x8C: donde acaban las fichas
+        return [_smesh_de_ghsh(wt[o + i * WOR_SMESH:o + (i + 1) * WOR_SMESH]) for i in range(n)], WOR_SMESH
+    return [wt[o + i * WT_SMESH:o + (i + 1) * WT_SMESH] for i in range(n)], WT_SMESH
 
 
 def _wor_smesh(wt: bytes, o: int, delta: int) -> bytes:
@@ -335,8 +375,9 @@ def wt_to_wor(wt: bytes) -> bytes:
     n = L.mesh_count
     footer = rel(0x3C)                      # = disqualifiers / fin de datos, relativo a 32
     data_end = 32 + footer
-    mesh_end = L.off_mesh + n * WT_SMESH    # relativo a S
-    grow = n * (WOR_SMESH - WT_SMESH)
+    meshes, size = _smeshes(wt, L)
+    mesh_end = L.off_mesh + n * size        # relativo a S
+    grow = n * (WOR_SMESH - size)
     delta = (grow + 127) & ~127             # conserva la alineacion de UV, caras y bloques cafe
 
     out = bytearray(wt[0:32])
@@ -346,22 +387,24 @@ def wt_to_wor(wt: bytes) -> bytes:
     S2 = len(out)
 
     sc = bytearray(wt[S:S + L.off_mesh])
-    for i in range(n):
-        sc += _wor_smesh(wt, S + L.off_mesh + i * WT_SMESH, delta)
+    tpl = {c: t for c, t, _ in materials(wt, L)}
+    for m in meshes:
+        w = bytearray(_wor_smesh(m, 0, delta))
+        struct.pack_into(">I", w, 0x24, _flags_alias(tpl.get(u32(w, 0x50), 0), u32(w, 0x24)))
+        sc += w
     sc += b"\xEA" * (delta - grow)
     sc += wt[S + mesh_end:data_end]
     # vertices de verdad sin comprimir (customs de NXTools) -> formato comprimido que WoR espera con esos flags
     done = {}
-    for i in range(n):
-        o = S + L.off_mesh + i * WT_SMESH
-        if struct.unpack_from(">i", wt, o + 0x5C)[0] >= 0:
+    for i, m in enumerate(meshes):
+        if struct.unpack_from(">i", m, 0x5C)[0] >= 0:
             continue                          # con pesos: van en el bloque cafe
-        flags, stride, verts = u32(wt, o + 0x24), wt[o + 0x2B], struct.unpack_from(">H", wt, o + 0x46)[0]
+        flags, stride, verts = u32(m, 0x24), m[0x2B], struct.unpack_from(">H", m, 0x46)[0]
         raw = sum(x for _, x in _vertex_parts(flags, False))
         packed = sum(x for _, x in _vertex_parts(flags, True))
         if stride != raw or raw == packed or not verts:
             continue
-        vb = u32(wt, o + 0x10) + delta + 32
+        vb = u32(m, 0x10) + delta + 32
         if vb not in done:
             if vb + verts * raw > len(sc):
                 continue

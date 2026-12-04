@@ -72,6 +72,7 @@ set(REWOR_SOURCES
     src/de/edfx.cpp
     src/de/battle_input.cpp
     src/de/ui3d.cpp
+    src/de/loading_anim.cpp
     src/de/wui_vm.cpp
     src/de/wui_stdlib.cpp
     src/de/native_fx.cpp

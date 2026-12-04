@@ -23,7 +23,7 @@ pos      = 640 185
 abrir    = partidarapida
 
 [opcion]
-texto = "MANO A MANO"           # WT: multijugador local
+texto = "HEAD TO HEAD" | "MANO A MANO" | "FACE-À-FACE" | "KOPF-AN-KOPF" | "TESTA A TESTA"     # WT: multijugador local
 pos   = 660 270
 abrir = manoamano
 
@@ -34,7 +34,7 @@ elegir   = main_menu_select_online
 zona_wor = si
 
 [opcion]
-texto    = "ESTUDIO DE MÚSICA"
+texto    = "MUSIC STUDIO" | "ESTUDIO DE MÚSICA" | "STUDIO DE MUSIQUE" | "TONSTUDIO" | "STUDIO MUSICALE"
 pos      = 640 440
 elegir   = music_central_select_music_studio
 zona_wor = si
@@ -46,7 +46,7 @@ elegir   = main_menu_select_cas
 zona_wor = si
 
 [opcion]
-texto  = "DESCARGAS"            # WT: descargas -> tienda de WoR
+texto  = "DOWNLOADS" | "DESCARGAS" | "TÉLÉCHARG." | "DOWNLOADS" | "DOWNLOAD"     # la tienda de WoR
 pos    = 640 610
 elegir = main_menu_select_music_store
 

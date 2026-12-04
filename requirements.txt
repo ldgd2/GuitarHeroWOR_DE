@@ -1,3 +1,4 @@
 # Dependencias de Python (DE Studio, wormod, wtde2wor). Python 3.11 o mas nuevo (usa tomllib).
 cryptography>=42
 numpy>=1.26
+opencv-python>=4.9   # solo para hacer temas de interfaz: lee el video de la pantalla de carga

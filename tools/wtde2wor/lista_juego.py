@@ -47,7 +47,7 @@ def _de_wor(s: QbStruct, nombres) -> dict[str, str]:
 
 
 def canciones(data: Path) -> dict[str, dict]:
-    """{nombre en minusculas: title, artist, year, genre, singer}"""
+    """{nombre en minusculas: title, artist, year, genre, singer}; en Smash Hits, tambien ghver (de que juego era)"""
     comp = anim_origen._comprimidos(Path(data))
     nombres, textos, out = anim_origen.Nombres.carga(), _textos(comp), {}
     for _t, _k, d in anim_origen.archivos_pak(comp / "PAK" / "qb.pak.xen"):
@@ -72,6 +72,8 @@ def canciones(data: Path) -> dict[str, dict]:
                 "title": _capital(titulo), "artist": _capital(_limpia(textos.get(s.get(qbkey("artist")), ""))),
                 "year": int(anio.group()) if anio else 0,
                 **_de_wor(s, nombres)}
+            if s.get(qbkey("ghver")):
+                out[nombre.decode("latin-1").lower()]["ghver"] = s.get(qbkey("ghver"))
         break
     return out
 

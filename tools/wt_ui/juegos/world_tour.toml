@@ -5,8 +5,10 @@ prefijo = "wt"
 # escenarios que solo tiene este juego: sirven para reconocer la carpeta
 reconocer = ["z_wedding", "z_heaven", "z_wonderland", "z_vegas", "z_whitebox", "z_board_room"]
 
-[textos]
-entrada = "PULSA UN BOTÓN PARA DARLE CAÑA"
+# textos del disco por su clave: salen en el idioma del juego
+[idiomas]
+entrada = "71da7fc7"            # PULSA UN BOTÓN PARA DARLE CAÑA
+lista = "a01b0e62"              # Repertorio
 
 # plano = 1: los menus no usan el escenario 3D (juegos/<id>/wt_ui.q y wt_front.q)
 [menu]
@@ -27,6 +29,40 @@ estrella = "[ 255 215 0 255 ]"          # resultados
 [fx]
 foco = ""
 sin_foco = ""
+
+[sala]
+filas = 5                               # opciones a la vista en cada recuadro
+frente = [1.0, 0.0, 0.0]                # hacia donde miran los musicos (su camara)
+al_crear = ""                           # con la sala recien creada
+al_actualizar = ""                      # al rehacer las opciones de un recuadro (<submenu_index>, <submenu_data>, <array_size>)
+
+[creador]
+perfiles = [186.0, 240.0]               # cuantos rockeros propios hay
+
+[aviso]
+al_crear = ""                           # lo que se hace con un aviso recien creado (dialog_box_desc_id)
+
+# Lista de canciones: %t titulo, %a artista, %y ano (_ano: canciones que lo traen). \\c = color de la paleta del juego
+[lista]
+fila = '\\L%t \\c9%a'
+fila_ano = '\\L%t \\c9%a, %y'
+foco = '\\L%t: \\cD%a'
+foco_ano = '\\L%t: \\cD%a, %y'
+al_crear = ""                           # lo que se hace con la pantalla recien creada (songlist)
+alto_foco = 120                         # alto de la fila elegida
+menu_cancion = ""                       # al anadir una opcion al menu de una cancion
+icono_fila = ""                         # icono del juego de la cancion: fila normal y elegida
+icono_foco = ""
+foco_props = "setlist_info_title_artist_wrap_alpha = 0.0"
+# lo que se mueve al bajar por la lista (<off>)
+fondo = "songlist :SE_SetProps wt_bg_pos = ((0.0, -360.0) + <off>) wt_bg_l_pos = ((-640.0, -360.0) + <off>) wt_bg_r_pos = ((640.0, -360.0) + <off>) time = 0.1"
+
+# Medidores durante la cancion
+[hud]
+al_multiplicar = ""                     # al cambiar el multiplicador (<multiplier>, <star_power_used>)
+solo = [-20.0, 402.0]
+banda = [-76.0, 8.0]
+bombilla_solo = 0.3             # escala de las bombillas de poder estelar en la plantilla de un jugador
 
 # El escenario 3D del menu. Las superficies son las texturas donde se dibujan los menus (clave de su ruta .dds).
 [escenario]
@@ -72,5 +108,15 @@ escala = 0.6
 pos_pie = [209.0, 616.0]
 tam_pie = [350.0, 34.0]
 escala_pie = 0.6
+letra_pie = "fontgrid_text_a8"
+color_pie = "[ 0 0 0 215 ]"
+sombra = ""
+bucle = "no_looping"                                # vacio = el video se repite
+ajuste_pie = ""                                     # mas propiedades del texto "Cargando"
+# el ejecutable sigue moviendo el video mientras el juego esta parado cargando (carga.py, animacion()); vacio = no
+declara = ""
+al_empezar = ""
+al_poner = ""
+minimo_s = 0.0                                      # al lanzar una cancion se ve al menos esto (o el video entero)
 consejos = ["c9b742d3", "1b249d67", "c2870c9f", "bbd1accf", "95c81309", "5b00d2a3", "3fbe71a3", "f1b5a49c", "61524e4f",
             "2b35e0ea", "118abab2", "25ed2967"]

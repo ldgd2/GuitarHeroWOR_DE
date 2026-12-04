@@ -624,13 +624,23 @@ HUD_EXTRA = [f"hud_score_light_{i}{c}" for i in (0, 1, 2) for c in ("", "_blue",
     "band_HUD_drums_glow"]
 
 
+def hud_desc(name: str, d: Desc, todas: dict[str, Desc]) -> None:
+    """Lo que wt_hud.q necesita y la plantilla no trae. todas: las ya hechas."""
+    if name.startswith("player_mult"):
+        # el texto de racha (oculto en WT) queda para los multiplicadores sin dibujo: x5, x10, x12...
+        d.root.at("note_streak").set(hiddenlocal=False, dims=(90, 44), pos=(98, 12), scale=(0.8, 0.8),
+                                     font="fontgrid_text_a6", rgba=[235, 235, 235, 255])
+    else:
+        d.prop("wt_streak_alpha", "streak", "alpha", "float")
+
+
 def hud(t) -> tuple[dict[str, bytes], dict[str, PakEntry]]:
     """(plantillas, imagenes con su nombre nuevo). t = piezas.Taller"""
     KEYS.update(t.keys)
     j = t.juego
     ren: dict[int, str] = {}
     imgs: dict[str, PakEntry] = {}
-    for n in HUD_EXTRA:
+    for n in t.estilo.HUD_EXTRA:
         ren[qbkey(n)] = "wth_" + n.lower()
         imgs["wth_" + n.lower()] = j.img(n, HUD_PAK)
 
@@ -648,12 +658,7 @@ def hud(t) -> tuple[dict[str, bytes], dict[str, PakEntry]]:
     for name in HUD_DESCS:
         d = Desc(t.plantilla(name, HUD_PAK))
         scan(d.root)
-        if name.startswith("player_mult"):
-            # el texto de racha (oculto en WT) queda para los multiplicadores sin dibujo: x5, x10, x12...
-            d.root.at("note_streak").set(hiddenlocal=False, dims=(90, 44), pos=(98, 12), scale=(0.8, 0.8),
-                                         font="fontgrid_text_a6", rgba=[235, 235, 235, 255])
-        else:
-            d.prop("wt_streak_alpha", "streak", "alpha", "float")
+        t.estilo.hud_desc(name, d, out)
         out[name] = d
     res = {}
     for name, d in out.items():
@@ -776,7 +781,7 @@ def build_pak(rel: str, wor_data: Path, t, log: list[str]) -> bytes:
     for n, old in (imgs.items() if isinstance(imgs, dict) else ((x, x) for x in imgs)):
         if qbkey(n) not in have:
             e = take(IMG, old)
-            e.name = e.fullname = qbkey(n)
+            e.name = e.fullname = qbkey(t.con_prefijo(n))       # sus plantillas cambian de nombre al final (prefija_datos)
             if n in t.estilo.HALF:
                 e.data = half_height(e.data)
             ents.append(e)
@@ -787,6 +792,8 @@ def build_pak(rel: str, wor_data: Path, t, log: list[str]) -> bytes:
         for i in q.items:
             replace_keys(i.value, {qbkey("fontgrid_title_a1"): qbkey(F_ROW)})
         e.data = q.build()
+        if hasattr(t.estilo, "wt_desc"):
+            e.data = t.estilo.wt_desc(n, e.data)
         ents.append(e)
     out = write_pak(ents, header_area=first, last=last)
     if len(read_pak(out)[0]) != len(ents):

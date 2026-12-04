@@ -22,6 +22,7 @@
 #include "de/de_config.hpp"
 #include "de/edfx.hpp"
 #include "de/ui3d.hpp"
+#include "de/loading_anim.hpp"
 #include "de/battle_input.hpp"
 #include "de/render_sandbox.hpp"
 #include "de/cam_watch.hpp"
@@ -738,6 +739,7 @@ void OnLogicFrameExtras(PPCContext& ctx, uint8_t* base) {
   const auto t0 = std::chrono::steady_clock::now();
   edfx::OnLogicFrame(base);
   ui3d::OnLogicFrame(base);   // interfaces 3D de DE Studio (ordenes de los scripts, recarga)
+  loading_anim::OnLogicFrame(base);   // pantalla de carga de un tema: que no se vea parada
   battle_input::OnLogicFrame(base);   // modo batalla: trastes bloqueados por los ataques
   nativefx::Tick(ctx, base);
   sandbox::OnLogicFrame();

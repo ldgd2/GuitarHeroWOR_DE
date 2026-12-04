@@ -1,0 +1,24 @@
+# Submenu PARTIDA RAPIDA
+
+[pantalla]
+nombre     = partidarapida
+padre      = mainmenu
+superficie = guitarrista
+camara     = opciones
+titulo     = qs 0xfabdce2b
+fuente        = fontgrid_text_a6
+fuente_foco   = fontgrid_text_a6_fire
+color         = 203 151 51 255
+color_foco    = 206 197 161 255
+
+[opcion]
+texto    = "SINGLE PLAYER" | "UN JUGADOR" | "UN JOUEUR" | "EIN SPIELER" | "UN GIOCATORE"
+elegir   = main_menu_select_quickplay
+
+[opcion]
+texto    = "BAND" | "GRUPO" | "GROUPE" | "BAND" | "BAND"
+elegir   = main_menu_select_band_lobby lobby_mode = quickplay
+
+[opcion]
+texto    = qs 0xd093953b        # LECCIONES
+elegir   = main_menu_select_training

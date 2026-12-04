@@ -73,11 +73,13 @@ script ui_create_save_icon_warning
     autosave_boot_message :SE_SetProps alpha = 0.0
     p = { device_num = <device_num> }
     autosave_boot_message :SE_SetProps event_handlers = [ { pad_start save_icon_warning_accept params = <p> } { pad_back save_icon_warning_accept params = <p> } { pad_option save_icon_warning_accept params = <p> } { pad_option2 save_icon_warning_accept params = <p> } { pad_l1 save_icon_warning_accept params = <p> } ]
+    texts = @idiomas.entrada@
+    text = (<texts> [ ($re_lang_boot) ])
     CreateScreenElement {
         type = TextBlockElement
         parent = mainmenu_background_image
         font = fontgrid_text_a6
-        text = w"@textos.entrada@"
+        text = <text>
         dims = (450.0, 240.0)
         pos = (755.0, 450.0)
         just = [ left top ]

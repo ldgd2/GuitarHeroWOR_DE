@@ -13,7 +13,7 @@ endscript
 script ui_create_character_selection
     re_orig_ui_create_character_selection <...>
     if ScreenElementExists id = character_select_num_custom_profiles
-        character_select_num_custom_profiles :SE_SetProps pos = (186.0, 240.0) dims = (318.0, 34.0) font = fontgrid_text_a6 rgba = @colores.creador@
+        character_select_num_custom_profiles :SE_SetProps pos = @creador.perfiles@ dims = (318.0, 34.0) font = fontgrid_text_a6 rgba = @colores.creador@
     endif
 endscript
 

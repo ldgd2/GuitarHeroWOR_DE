@@ -5,7 +5,7 @@ nombre     = manoamano
 padre      = mainmenu
 superficie = bajista
 camara     = descargas
-titulo     = "MANO A MANO"
+titulo     = "HEAD TO HEAD" | "MANO A MANO" | "FACE-À-FACE" | "KOPF-AN-KOPF" | "TESTA A TESTA"
 
 [opcion]
 texto    = qs 0x6e63fe63         # COMPETITIVO (lobby versus; el online va dentro)

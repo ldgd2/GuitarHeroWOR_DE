@@ -16,6 +16,7 @@
 #include "de/gfx_options.hpp"
 #include "de/edfx.hpp"
 #include "de/ui3d.hpp"
+#include "de/loading_anim.hpp"
 #include "de/battle_input.hpp"
 #include "de/render_sandbox.hpp"
 #include "de/d3d_tap.hpp"
@@ -382,6 +383,7 @@ void ReWorApp::OnCreateDialogs(rex::ui::ImGuiDrawer* imgui) {
   re_wor::de::ui3d::SetRuntime(runtime());
   re_wor::de::battle_input::SetRuntime(runtime());
   new re_wor::de::ui3d::Ui3dOverlay(imgui);
+  new re_wor::de::loading_anim::LoadingAnimOverlay(imgui);
   // Atajos del SDK (ya registrados con sus teclas de fabrica): se aplican las del toml.
   const std::pair<const char*, std::string> sdk_binds[] = {
       {"bind_debug_overlay", re_wor::de::HotkeyOr(hk.perf_overlay, "F9")},

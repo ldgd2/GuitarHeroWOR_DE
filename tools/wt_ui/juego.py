@@ -136,17 +136,17 @@ class Juego:
         return ([v] if isinstance(v, str) else list(v)) + [nombre]
 
     def propio(self, tipo: int, nombre: str, *paks: str) -> PakEntry | None:
-        claves = [qbkey(n) for n in self.nombres(nombre)]
-        for rel in (*paks, SHARED):
-            por = {e.name: e for e in self.pak(rel) if e.type == tipo}
-            for k in claves:
-                if k in por:
-                    return por[k]
-        for k in claves:
+        # por orden de nombres: el equivalente de la ficha manda aunque el juego traiga tambien uno con el de World Tour
+        for n in self.nombres(nombre):
+            k = qbkey(n)
+            for rel in (*paks, SHARED):
+                for e in self.pak(rel):
+                    if e.type == tipo and e.name == k:
+                        return e
             for rel in self.indice().get(f"{tipo:08x}:{k:08x}", []):
                 return next(e for e in self.pak(rel) if e.type == tipo and e.name == k)
-        if tipo == FNT and (d := self._fuente_de_zona(nombre)) is not None:
-            return PakEntry(FNT, 0, qbkey(nombre), qbkey(nombre), 0, 0, d, 4096)
+            if tipo == FNT and (d := self._fuente_de_zona(n)) is not None:
+                return PakEntry(FNT, 0, qbkey(nombre), qbkey(nombre), 0, 0, d, 4096)
         return None
 
     def busca(self, tipo: int, nombre: str, *paks: str) -> PakEntry:
@@ -215,22 +215,21 @@ class Juego:
 
     def _fuente_de_zona(self, nombre: str) -> bytes | None:
         rows, pab = self._partido("ZONES/global.pak.xen")
-        for n in self.nombres(nombre):
-            for o, r in rows:
-                if r[0] == FNT and r[4] == qbkey(n):
-                    data = pab[o:o + r[2]]
-                    if data[0x14:0x18] != bytes.fromhex("000200a8"):
-                        raise RuntimeError(f"{n}: lo que hay en global.pab no es una fuente")
-                    return data
+        for o, r in rows:
+            if r[0] == FNT and r[4] == qbkey(nombre):
+                data = pab[o:o + r[2]]
+                if data[0x14:0x18] != bytes.fromhex("000200a8"):
+                    raise RuntimeError(f"{nombre}: lo que hay en global.pab no es una fuente")
+                return data
         return None
 
     def fuente_global(self, nombre: str) -> bytes:
         """Una fuente de la zona global o, si alli no esta, de cualquier pak del juego."""
-        d = self._fuente_de_zona(nombre)
-        if d is None and (e := self.propio(FNT, nombre)) is not None:
-            d = e.data
-        if d is not None:
-            return d
+        for n in self.nombres(nombre):
+            if (d := self._fuente_de_zona(n)) is not None:
+                return d
+        if (e := self.propio(FNT, nombre)) is not None:
+            return e.data
         if self.base is None:
             raise Falta(f"fuente {nombre}")
         self.prestado[f"fuente {nombre}"] = self.base.nombre

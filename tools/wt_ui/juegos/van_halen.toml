@@ -9,9 +9,6 @@ prefijo = "ghvh"
 hereda = "world_tour"
 reconocer = ["z_frankenstrat", "z_paris", "z_rome", "z_starwood", "z_wikker"]
 
-[textos]
-entrada = "PULSA UN BOTÓN PARA EMPEZAR"
-
 [nombres]
 # la letra de los titulos: la suya se llama de otra forma
 fontgrid_text_A11_Large = ["fontgrid_title_a3"]

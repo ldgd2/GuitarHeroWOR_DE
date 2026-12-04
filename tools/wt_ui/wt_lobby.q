@@ -5,7 +5,7 @@
 //   - el escenario: z_soundcheck, con los cuatro rockeros en fila en z_Soundcheck_TRG_Waypoint_Player1..4_Start y la
 //     camara ui_band_hub_camera de WT, en vez de una ventana por personaje sobre pergamino;
 //   - la plantilla: band_lobby / band_lobby_viewport con el cuero, carteles y flechas de WT (tools/wt_ui/descs.py);
-//   - las filas: 5 a la vista (WoR ensena 3), marrones y la elegida en llamas.
+//   - las filas: mas a la vista (WoR ensena 3), marrones y la elegida en llamas.
 // =============================================================================
 
 int re_wt_lobby = 1        // 0 = sala de WoR (hay que quitar tambien data/pak/band_lobby.pak.xen del tema)
@@ -48,6 +48,7 @@ script ui_create_band_lobby
     Change re_dbg_mark = 972
     ScreenFX_ClearFXInstances viewport = bg_viewport
     re_wt_lobby_camera
+    @sala.al_crear@
     destroy_loading_screen
     Change re_dbg_mark = 973
 endscript
@@ -80,16 +81,16 @@ script band_lobby_play_viewport_camera viewport_index = 0
     if DoesWayPointExist name = <node>
         GetWaypointPos name = <node>
         <lock_to_target> :Obj_SetPosition position = <pos>
-        <lock_to_target> :Obj_SetOrientation dir = (1.0, 0.0, 0.0)     // de cara a la camara
+        <lock_to_target> :Obj_SetOrientation dir = @sala.frente@     // de cara a la camara
     endif
     <lock_to_target> :Obj_SetVisibility all
 endscript
 
-// primera fila a la vista para que la elegida quede dentro de las 5
+// primera fila a la vista para que la elegida quede a la vista
 script re_wt_lobby_top index = 0 count = 0
-    top = (<index> - 2)
-    if (<top> > (<count> - 5))
-        top = (<count> - 5)
+    top = (<index> - (@sala.filas@ / 2))
+    if (<top> > (<count> - @sala.filas@))
+        top = (<count> - @sala.filas@)
     endif
     if (<top> < 0)
         top = 0
@@ -148,6 +149,7 @@ script band_lobby_update_submenu_scroll_bar submenu_index = 0
     GetScreenElementProps id = <vmenu>
     x = (<pos> [ 0 ])
     SetScreenElementProps id = <vmenu> pos = (((1.0, 0.0) * <x>) - ((0.0, 1.0) * (<top> * $g_submenu_element_y)))
+    @sala.al_actualizar@
 endscript
 
 script band_lobby_submenu_change_focus focus_type = focus
@@ -163,7 +165,7 @@ script band_lobby_submenu_change_focus focus_type = focus
     endif
 endscript
 
-// como la de WoR, con 5 filas a la vista en vez de 3
+// como la de WoR, con mas filas a la vista
 script band_lobby_scroll_submenu dir = down
     if ($re_wt_lobby_on = 0)
         re_orig_band_lobby_scroll_submenu <...>

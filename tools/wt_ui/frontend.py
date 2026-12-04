@@ -26,6 +26,7 @@ Formato (lineas 'clave = valor', '#' comenta, secciones [pantalla] y una [opcion
     [opcion]
     texto       = qs 0x0f9f249e           # texto del juego por su clave (sale en el idioma del juego)
     #texto      = "CARRERA"               # o texto fijo
+    #texto      = "BACKSTAGE" | "CAMERINO" | "COULISSES" | "BACKSTAGE" | "BACKSTAGE"     # o en, es, fr, de, it
     pos         = 480 100                 # opcional: posicion en la pantalla (1280x720)
     elegir      = main_menu_select_career lobby_mode = career   # pantalla de WoR: script y parametros
     #abrir      = crear                   # o submenu: otra pantalla de frontend/ en la misma pantalla 3D
@@ -84,6 +85,17 @@ def _text(v: str, where: str) -> str:
         else:
             raise FrontendError(f"{where}: caracter '{ch}' no soportado en texto fijo")
     return 'w"' + "".join(out) + '"'
+
+
+def _texts(v: str, where: str) -> tuple[list[str], str]:
+    """(lineas que lo preparan, valor). Cinco textos separados por '|' = uno por idioma del juego (re_lang_boot)."""
+    partes = re.findall(r'"[^"]*"', v)
+    if len(partes) < 2:
+        return [], _text(v, where)
+    if len(partes) != 5:
+        raise FrontendError(f"{where}: hacen falta cinco textos (en | es | fr | de | it)")
+    return ["    idiomas = [ " + " ".join(_text(p, where) for p in partes) + " ]",
+            "    idioma = (<idiomas> [ ($re_lang_boot) ])"], "<idioma>"
 
 
 def _strip_comment(s: str) -> str:
@@ -168,13 +180,13 @@ def generate(src: str, name: str) -> tuple[str, str, str]:
         raise FrontendError(f"{name}: superficie '{surface}' (valen: {', '.join(SURFACES)})")
     if cam not in CAMERAS:
         raise FrontendError(f"{name}: camara '{cam}' (valen: {', '.join(CAMERAS)})")
-    title = _text(*screen["titulo"]) if "titulo" in screen else 'w""'
+    pre_title, title = _texts(*screen["titulo"]) if "titulo" in screen else ([], 'w""')
     tpos = _num2(*screen.get("titulo_pos", ("640 60", name)))
     start = _num2(*screen.get("inicio", ("640 160", name)))
     step = _num2(*screen.get("paso", ("0 90", name)))
     pre = f"re_fe_{sname}"
 
-    build = [f"    re_wt_set_title text = {title} pos = ({tpos[0]}, {tpos[1]}) font = {font}"]
+    build = pre_title + [f"    re_wt_set_title text = {title} pos = ({tpos[0]}, {tpos[1]}) font = {font}"]
     do = []
     for i, it in enumerate(items, 1):
         w = it["_line"]
@@ -182,7 +194,8 @@ def generate(src: str, name: str) -> tuple[str, str, str]:
             raise FrontendError(f"{w}: a la [opcion] le falta 'texto'")
         if ("elegir" in it) == ("abrir" in it):
             raise FrontendError(f"{w}: la [opcion] lleva 'elegir' (pantalla de WoR) o 'abrir' (submenu), una de las dos")
-        text = _text(*it["texto"])
+        pre_text, text = _texts(*it["texto"])
+        build += pre_text
         if "pos" in it:
             x, y = _num2(*it["pos"])
         else:

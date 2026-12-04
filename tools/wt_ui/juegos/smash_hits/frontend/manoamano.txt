@@ -1,0 +1,21 @@
+# Submenu MANO A MANO
+
+[pantalla]
+nombre     = manoamano
+padre      = mainmenu
+superficie = guitarrista
+camara     = opciones
+titulo     = "HEAD TO HEAD" | "MANO A MANO" | "FACE-À-FACE" | "KOPF-AN-KOPF" | "TESTA A TESTA"
+fuente        = fontgrid_text_a6
+fuente_foco   = fontgrid_text_a6_fire
+color         = 203 151 51 255
+color_foco    = 206 197 161 255
+
+[opcion]
+texto    = qs 0x6e63fe63
+elegir   = main_menu_select_band_lobby lobby_mode = vs
+
+[opcion]
+texto    = qs 0x8a778398
+elegir   = main_menu_select_freeplay
+zona_wor = si
