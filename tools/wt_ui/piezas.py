@@ -4,10 +4,14 @@ Una pieza = las plantillas e imagenes que necesita del juego (juego.Juego) + el 
 (y a su base) le falta algo, la pieza entera se queda fuera: no se escribe nada suyo, su interruptor queda a 0 y esa
 pantalla sigue siendo la de WoR. Las demas no se enteran.
 
+Un juego con un aspecto muy distinto trae lo suyo en juegos/<id>/ (ver juegos/smash_hits): sus wt_*.q sustituyen a los de
+aqui con el mismo nombre, sus frontend/*.txt a los comunes y su estilo.py cambia piezas y plantillas.
+
 Para anadir una pantalla: una funcion que reciba el Taller y una linea en PIEZAS.
 """
 from __future__ import annotations
 
+import importlib.util
 import json
 import re
 import shutil
@@ -34,6 +38,27 @@ CONTRATO = AQUI / "contrato.json"       # plantilla -> propiedades que usan los 
 FRONTEND_PAK = "pak/wt_frontend.pak.xen"
 
 
+def propios_de(ident: str, patron: str) -> list[Path]:
+    return sorted((AQUI / "juegos" / ident).glob(patron))
+
+
+def fuentes_q(ident: str) -> list[Path]:
+    """Los wt_*.q de un juego: los comunes, menos los que trae el juego con el mismo nombre."""
+    por = {p.name: p for p in AQUI.glob("wt_*.q")} | {p.name: p for p in propios_de(ident, "wt_*.q")}
+    return [por[n] for n in sorted(por)]
+
+
+def carga_estilo(ident: str):
+    """Modulo con SCREENS, SHARED_DESCS, WT_DESCS, HALF y (si cambia alguna) PIEZAS."""
+    f = AQUI / "juegos" / ident / "estilo.py"
+    if not f.is_file():
+        return descs
+    sp = importlib.util.spec_from_file_location(f"estilo_{ident}", f)
+    m = importlib.util.module_from_spec(sp)
+    sp.loader.exec_module(m)
+    return m
+
+
 # ------------------------------------------------------------------------------------------------ taller
 @dataclass
 class Taller:
@@ -48,6 +73,11 @@ class Taller:
     propios: list[str] = field(default_factory=list)            # recursos que conservan su nombre del juego
     partes: dict[str, str] = field(default_factory=dict)        # archivo -> parte (menus, hud, setlist, comun)
     contrato: dict[str, list[str]] = field(default_factory=lambda: json.loads(CONTRATO.read_text(encoding="utf-8")))
+    alias: dict[str, str] = field(default_factory=dict)         # recurso -> otro con el mismo contenido
+    estilo: object = None                                       # juegos/<id>/estilo.py, o descs
+
+    def __post_init__(self) -> None:
+        self.estilo = carga_estilo(self.juego.id)
 
     def recurso(self, e: PakEntry, nombre: str) -> None:
         self.recursos[nombre] = PakEntry(e.type, 0, qbkey(nombre), qbkey(nombre), 0, 0, e.data, 4096)
@@ -77,7 +107,13 @@ FUENTES = ["fontgrid_text_a6", "fontgrid_text_a6_fire", "fontgrid_text_A11_Large
 
 def fuentes(t: Taller) -> None:
     for f in FUENTES:
-        t.recurso(t.juego.busca(FNT, f), f)
+        e = t.juego.busca(FNT, f)
+        # un juego puede usar la misma letra para varias (ver [nombres] de su ficha): se guarda una vez
+        igual = next((n for n, x in t.recursos.items() if x.type == FNT and x.data == e.data), None)
+        if igual:
+            t.alias[f] = igual
+        else:
+            t.recurso(e, f)
     # la del titulo se llama igual en WoR: con nombre propio
     e = PakEntry(FNT, 0, 0, 0, 0, 0, mayusculas(t.juego.fuente_global("fontgrid_title_a1")), 4096)
     t.recurso(e, "wt_title_a1")
@@ -153,7 +189,7 @@ def entrada(t: Taller) -> None:
 def _compartidas(t: Taller, imgs: dict[str, tuple[str, str]], plantillas: list[str]) -> None:
     for nuevo, (pak, nombre) in imgs.items():
         t.recurso(t.juego.img(nombre, pak), nuevo)
-    for n, data in descs.shared_descs(t.wor, t.keys, plantillas).items():
+    for n, data in descs.shared_descs(t.wor, t.keys, plantillas, t.estilo.SHARED_DESCS).items():
         t.archivos[f"qb/uidesc_{n}.qb.xen"] = data
 
 
@@ -259,7 +295,7 @@ SCRIPTS_COMUNES = ("wt_comun",)
 
 PIEZAS: dict[str, Pieza] = {
     "fuentes": Pieza("Letras", fuentes, apaga=("re_wt_use_wt_fonts",)),
-    "escenario": Pieza("Menu principal y opciones en 3D", escenario, apaga=("re_wt_menu_enable", "re_wt_shell"),
+    "escenario": Pieza("Menu principal y opciones", escenario, apaga=("re_wt_menu_enable", "re_wt_shell"),
                        necesita=("fuentes",)),
     "entrada": Pieza("Pantalla de entrada", entrada, ("wt_boot",), necesita=("fuentes",)),
     "dialogos": Pieza("Avisos y ayudas", dialogos, apaga=("re_wt_dialog",), necesita=("fuentes",)),
@@ -309,7 +345,7 @@ def scripts(t: Taller, hechas: set[str]) -> None:
     apagados = {x for n, p in PIEZAS.items() if n not in hechas for x in p.apaga}
     restos = []
     parte = {s: p.parte for p in PIEZAS.values() for s in p.scripts} | {s: "comun" for s in SCRIPTS_COMUNES}
-    for src in sorted(AQUI.glob("wt_*.q")):
+    for src in fuentes_q(t.juego.id):
         txt = src.read_text(encoding="utf-8")
         if src.stem not in fuera:
             txt = rellena(txt, t.juego.f, src.name)
@@ -341,14 +377,14 @@ def con_prefijo(s: str, prefijo: str) -> str:
 
 def ajenos(t: Taller) -> list[str]:
     """Recursos de wt_frontend que conservan su nombre del juego (fontgrid_text_a6...)."""
-    return sorted((n for n in t.recursos if not n.startswith("wt_")), key=len, reverse=True)
+    return sorted((n for n in (*t.recursos, *t.alias) if not n.startswith("wt_")), key=len, reverse=True)
 
 
 def prefija_texto(txt: str, t: Taller) -> str:
     if t.juego.prefijo == "wt":
         return txt
     for n in ajenos(t):
-        txt = re.sub(rf"\b{re.escape(n)}\b", f"{t.juego.prefijo}_{n}", txt, flags=re.I)
+        txt = re.sub(rf"\b{re.escape(n)}\b", f"{t.juego.prefijo}_{t.alias.get(n, n)}", txt, flags=re.I)
     return con_prefijo(txt, t.juego.prefijo)
 
 
@@ -357,9 +393,10 @@ def prefija_datos(t: Taller) -> None:
     p = t.juego.prefijo
     if p == "wt":
         return
-    palabras = {m for f in (*AQUI.glob("wt_*.q"), AQUI / "descs.py", AQUI / "piezas.py")
-                for m in re.findall(r"\b(?:re_)?wt_\w+", f.read_text(encoding="utf-8"))} | set(t.recursos)
-    nuevo = {n: con_prefijo(n, p) if PROPIO.match(n) else f"{p}_{n}" for n in palabras}
+    palabras = {m for f in (*fuentes_q(t.juego.id), AQUI / "descs.py", AQUI / "piezas.py",
+                            *propios_de(t.juego.id, "estilo.py"))
+                for m in re.findall(r"\b(?:re_)?wt_\w+", f.read_text(encoding="utf-8"))} | set(t.recursos) | set(t.alias)
+    nuevo = {n: con_prefijo(n, p) if PROPIO.match(n) else f"{p}_{t.alias.get(n, n)}" for n in palabras}
     claves = {struct.pack(">I", qbkey(a)): struct.pack(">I", qbkey(b)) for a, b in nuevo.items()}
 
     def cambia(d: bytes) -> bytes:
@@ -407,13 +444,13 @@ def construye(t: Taller, elegidas: list[str] | None = None) -> dict[str, str]:
         if malas:
             estado[n] = "necesita: " + ", ".join(malas)
             continue
-        copia = dict(t.archivos), dict(t.recursos)
+        copia = dict(t.archivos), dict(t.recursos), dict(t.alias)
         try:
-            p.haz(t)
+            getattr(t.estilo, "PIEZAS", {}).get(n, p.haz)(t)
             estado[n] = ""
             t.partes |= {r: p.parte for r in t.archivos if r not in copia[0]}
         except Falta as ex:
-            t.archivos, t.recursos = copia
+            t.archivos, t.recursos, t.alias = copia
             estado[n] = f"falta {ex}"
     scripts(t, {n for n, e in estado.items() if not e})
     t.propios = ajenos(t)
@@ -438,7 +475,7 @@ def escribe(t: Taller, out: Path) -> None:
         for f in (out / d).rglob("*"):
             if f.is_file() and f.resolve() not in nuevos and not (d == "data" and "zones" in f.parts and not t.zonas):
                 f.unlink()
-    for src in sorted((AQUI / "frontend").glob("*.txt")):
+    for src in propios_de(t.juego.id, "frontend/*.txt") or sorted((AQUI / "frontend").glob("*.txt")):
         dst = out / "frontend" / src.name
         if not dst.exists():
             dst.parent.mkdir(parents=True, exist_ok=True)

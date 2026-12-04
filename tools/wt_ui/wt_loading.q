@@ -10,7 +10,11 @@ int re_wt_loading_on = 0         // 1 = hay una nuestra puesta
 int re_wt_loading_busy = 0       // 1 = el video esta en memoria
 int re_wt_loading_last = -1      // para no repetir consejo dos veces seguidas
 
-hook create_loading_screen destroy_loading_screen
+int re_wt_loading_song = 0       // 1 = la carga es de una cancion: el dibujado se para cuando ya se ha visto el video
+int re_wt_loading_stop = 0       // 1 = dibujado parado por nosotros
+int re_wt_loading_full = 0       // 1 = el video ya ha llegado al final
+
+hook create_loading_screen destroy_loading_screen songlist_continue_for_quickplay
 
 script create_loading_screen loading_screen_type = static
     if ($re_wt_loading = 0)
@@ -34,12 +38,70 @@ script destroy_loading_screen
     re_orig_destroy_loading_screen <...>
 endscript
 
+// Al lanzar una cancion la carga empieza enseguida y no deja dibujar nada hasta que acaba (unos 2,5 s): se quedaba a la
+// vista la lista de canciones, quieta. Se ve primero el video entero y despues se carga, con su ultima imagen puesta.
+// (ui_create_play_song_spawned seria mas directo, pero ya lo envuelve re-wor/qb/battle.q y no puede haber dos.)
+//
+// Se devuelve show_help_page = 1 porque songlist_continue, que es quien llama, acaba lanzando el tambien la cancion si
+// vale 0. En WoR las dos ordenes van seguidas y la segunda se ignora; con el video por medio llegaban separadas y la
+// cancion empezaba dos veces: si ya estaba puesta (al volver a tocar carga mas rapido), la segunda la tiraba y quedaba
+// todo negro y sin control (2026-12-04).
+script songlist_continue_for_quickplay autosave_playlist = 0
+    if ($re_wt_loading_song = 1)
+        return show_help_page = 1
+    endif
+    venue = $g_band_lobby_current_level
+    if (($re_wt_loading = 0) or ($is_changing_levels = 1) or ($g_in_loading_screen = 1))
+        re_orig_songlist_continue_for_quickplay <...>
+        return
+    endif
+    if StructureContains structure = (($LevelZones).<venue>) name = loading_movie
+        re_orig_songlist_continue_for_quickplay <...>
+        return
+    endif
+    Change re_wt_loading_song = 1
+    SpawnScriptNow re_wt_loading_then_song params = { autosave_playlist = <autosave_playlist> }
+    return show_help_page = 1
+endscript
+
+script re_wt_loading_then_song
+    SetScriptCannotPause
+    LaunchEvent type = unfocus target = root_window
+    create_loading_screen
+    begin
+        if (($re_wt_loading_on = 0) or ($re_wt_loading_full = 1))
+            break
+        endif
+        Wait 1 gameframe ignoreslomo
+    repeat 1200
+    re_wt_loading_freeze
+    Change re_wt_loading_song = 0
+    LaunchEvent type = focus target = root_window
+    re_orig_songlist_continue_for_quickplay autosave_playlist = <autosave_playlist>
+endscript
+
+// Sin 3D mientras se cambia de escenario, como con la pantalla de WoR: si no, se dibujaba el que se estaba
+// descargando y el juego se cerraba (sub_825EEEF8, sub_8254ABC8 y sub_822D8500, 2026-12-03)
+script re_wt_loading_freeze
+    if (($re_wt_loading_on = 1) and ($re_wt_loading_stop = 0))
+        Change re_wt_loading_stop = 1
+        PushDisableRendering context = re_wt_loading type = unchecked
+    endif
+endscript
+
+script re_wt_loading_count
+    SetScriptCannotPause
+    Wait @carga.dura_s@ seconds ignoreslomo
+    Change re_wt_loading_full = 1
+endscript
+
 script re_wt_loading_show
     re_wt_loading_hide
     Change re_wt_loading_on = 1
-    // Sin 3D mientras se cambia de escenario, como con la pantalla de WoR: si no, se dibujaba el que se estaba
-    // descargando y el juego se cerraba (sub_825EEEF8, sub_8254ABC8 y sub_822D8500, 2026-12-03)
-    PushDisableRendering context = re_wt_loading type = unchecked
+    Change re_wt_loading_full = 0
+    if ($re_wt_loading_song = 0)
+        re_wt_loading_freeze
+    endif
     // por debajo del video (200000): tapa el juego mientras el video entra en memoria
     CreateScreenElement {
         type = SpriteElement
@@ -84,7 +146,7 @@ script re_wt_loading_texts
         endif
     endif
     Change re_wt_loading_last = <i>
-    FormatText textname = text "%t" t = (<tips> [ <i> ])
+    text = (<tips> [ <i> ])
     CreateScreenElement {
         type = TextBlockElement
         parent = re_wt_load_front
@@ -143,6 +205,7 @@ script re_wt_loading_play
     if ($re_wt_loading_on = 1)
         // sin bucle: al acabar se queda en el ultimo fotograma, como en World Tour
         PlayMovie buffer_slot = 0 textureslot = 2 texturepri = 200000 no_looping
+        SpawnScriptNow re_wt_loading_count
         Wait @carga.texto_s@ seconds ignoreslomo
         if ScreenElementExists id = re_wt_load_front
             re_wt_load_front :SE_SetProps alpha = 1.0 time = 0.2
@@ -161,9 +224,11 @@ script re_wt_loading_play
 endscript
 
 script re_wt_loading_hide
-    if ($re_wt_loading_on = 1)
+    KillSpawnedScript name = re_wt_loading_count
+    if ($re_wt_loading_stop = 1)
         PopDisableRendering context = re_wt_loading type = unchecked delay = 4
     endif
+    Change re_wt_loading_stop = 0
     Change re_wt_loading_on = 0
     if ScreenElementExists id = re_wt_load_back
         DestroyScreenElement id = re_wt_load_back

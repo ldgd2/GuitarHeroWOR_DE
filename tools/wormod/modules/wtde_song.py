@@ -1,22 +1,20 @@
 """Canciones custom de GHWT:DE (carpeta con song.ini + Content/).
 
 Dos formas de instalarlas:
-  * NUEVAS (por defecto): todas las customs de las carpetas de canciones van al mod _wtde_customs, con
-    su propia entrada en la lista del juego. Se convierten juntas porque la lista de canciones del juego
-    es un unico archivo.
+  * NUEVAS (por defecto): cada custom va a su carpeta, mods/songs/customs/<cancion>, y el juego la anade a su lista
+    al arrancar.
   * REEMPLAZO: una custom encima de una cancion vanilla (mod _PruebaReemplazo), util para comparar.
 """
 from __future__ import annotations
 
 import contextlib
 import io
-import json
 from dataclasses import dataclass
 from pathlib import Path
 
 from modules.base import Detection, Log, Module, Report
 
-NEW_MOD = "_wtde_customs"
+NEW_MOD = "songs"          # mods/songs/customs/<cancion>
 REPLACE_MOD = "_PruebaReemplazo"
 
 
@@ -48,9 +46,9 @@ class _Tee(io.TextIOBase):
 
 def list_songs(ws) -> list[SongItem]:
     from build_customs import internal_name, source_hash
+    from song_package import busca, lee_estado
     from wt_song import find_songs
-    state_p = ws.mods / NEW_MOD / "wtde_state.json"
-    state = json.loads(state_p.read_text()) if state_p.exists() else {}
+    state = lee_estado(ws.mods / NEW_MOD)
     out, seen = [], set()
     for src in ws.song_sources():
         if not src.is_dir():
@@ -62,8 +60,7 @@ def list_songs(ws) -> list[SongItem]:
             internal = internal_name(s.name)
             if s.missing():
                 status = "sin audio: " + ",".join(s.missing())
-            elif state.get(internal) == source_hash(s) and (
-                    ws.mods / NEW_MOD / "data" / "songs" / f"{internal}_song.pak.xen").exists():
+            elif state.get(internal) == source_hash(s) and busca(internal, ws.mods / NEW_MOD):
                 status = "convertida"
             else:
                 status = "pendiente"
@@ -84,8 +81,9 @@ def vanilla_targets(ws) -> list[str]:
 def build_new(ws, log: Log, force: bool = False) -> Report:
     """Convierte (o actualiza) todas las customs como canciones nuevas y las valida."""
     import build_customs
+    from song_package import busca
     from validate import validate_song_pak
-    rep = Report("Canciones nuevas (mod %s)" % NEW_MOD, mod_folder=NEW_MOD)
+    rep = Report("Canciones nuevas (mods/songs/customs)")
     args = [str(p) for p in ws.song_sources() if p.is_dir()]
     args += ["--out", str(ws.mods / NEW_MOD), "--assets", str(ws.assets), "--keys", str(ws.keys)]
     if force:
@@ -95,11 +93,11 @@ def build_new(ws, log: Log, force: bool = False) -> Report:
     if code != 0:
         rep.error("el conversor termino con error")
     for item in list_songs(ws):
-        pak = ws.mods / NEW_MOD / "data" / "songs" / f"{item.internal}_song.pak.xen"
-        if not pak.exists():
+        c = busca(item.internal, ws.mods / NEW_MOD)
+        if c is None:
             rep.error(f"{item.title}: no se genero")
             continue
-        _add_validation(rep, item.title, validate_song_pak(pak, item.internal))
+        _add_validation(rep, item.title, validate_song_pak(c.pak, item.internal))
     return rep
 
 

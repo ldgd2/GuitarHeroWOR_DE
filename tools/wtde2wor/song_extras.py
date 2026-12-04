@@ -40,6 +40,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from song_package import pak_de  # noqa: E402
 from wor_pak import PakEntry, chnk, read_pak, write_pak  # noqa: E402
 from wt_chart import qbkey  # noqa: E402
 
@@ -252,10 +253,8 @@ def load_files(mdl: str, tex: str) -> tuple[PakEntry, PakEntry]:
 
 
 def song_files(mod: Path) -> tuple[str, Path]:
-    paks = sorted((mod / "data" / "songs").glob("*_song.pak.xen"))
-    if len(paks) != 1:
-        raise SystemExit(f"{mod}: se esperaba un *_song.pak.xen, hay {len(paks)}")
-    return paks[0].name[: -len("_song.pak.xen")].lower(), paks[0]
+    pak = pak_de(mod)
+    return pak.name[: -len("_song.pak.xen")].lower(), pak
 
 
 def apply(mod: Path, spec: dict | None, backup_root: Path | None = None, src: str = "x") -> dict:
@@ -291,7 +290,7 @@ def apply_pak(pak_path: Path, song: str, spec: dict | None, backup_root: Path | 
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("mod", help="carpeta del mod de la cancion (o su nombre dentro de re-wor/mods)")
+    ap.add_argument("mod", help="carpeta de la cancion (o su ruta dentro de re-wor/mods)")
     ap.add_argument("spec", nargs="?", help="descripcion JSON")
     ap.add_argument("--quitar", action="store_true", help="quita los extras de la cancion")
     ap.add_argument("--respaldo", default=str(ROOT / "re-wor" / "user_backups" / "song_extras"))

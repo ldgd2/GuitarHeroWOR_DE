@@ -36,6 +36,7 @@
 #include "core/crash_handler.hpp"
 #include "de/de_config.hpp"
 #include "de/edfx.hpp"
+#include "mods/song_packages.hpp"
 
 namespace re_wor::de::sandbox {
 namespace {
@@ -428,10 +429,25 @@ bool Compose(const std::vector<edfx::FxState>& list, float T, std::array<float, 
 fs::path g_src_path;
 fs::file_time_type g_src_time{};
 Clock::time_point g_next_src_check{};
+fs::path g_song_src;                   // shader/*.hlsl de la cancion cargada (mods/songs), "" = no tiene
+fs::file_time_type g_song_time{};
+constexpr const char* kSongMark = "//@SONG_SHADER@";   // linea de sandbox.hlsl que se cambia por el shader de la cancion
+
+std::string ReadAll(const fs::path& p) {
+  std::ifstream f(p, std::ios::binary);
+  std::stringstream ss;
+  ss << f.rdbuf();
+  return ss.str();
+}
 
 void CheckShaderFile() {
   if (Clock::now() < g_next_src_check) return;
   g_next_src_check = Clock::now() + std::chrono::seconds(1);
+  // El archivo solo se mira al arrancar y al cambiar de cancion (puede traer su shader); siempre, con [dev] live_reload
+  static std::string checked_song = "";
+  const std::string song_name = edfx::LoadedSongName();
+  if (!Get().dev.live_reload && song_name == checked_song) return;
+  checked_song = song_name;
   if (g_src_path.empty()) {
     const fs::path exe = ExeDir();
     for (const fs::path& p : {exe / "sandbox" / "sandbox.hlsl", exe / ".." / ".." / ".." / "sandbox" / "sandbox.hlsl"}) {
@@ -443,17 +459,39 @@ void CheckShaderFile() {
       if (!warned) { warned = true; TRACE("[Sandbox] no se encuentra sandbox/sandbox.hlsl: sin pasada sandbox"); }
       return;
     }
-    TRACE("[Sandbox] shader: " << g_src_path.string() << " (se recarga al guardarlo)");
+    TRACE("[Sandbox] shader: " << g_src_path.string() << (Get().dev.live_reload ? " (se recarga al guardarlo)" : ""));
   }
   std::error_code ec;
   const auto t = fs::last_write_time(g_src_path, ec);
-  if (ec || t == g_src_time) return;
+  if (ec) return;
+  const auto* pack = mods::LoadedSong(song_name);
+  const fs::path song = pack ? pack->shader : fs::path();
+  fs::file_time_type ts{};
+  if (!song.empty()) {
+    ts = fs::last_write_time(song, ec);
+    if (ec) return;
+  }
+  if (t == g_src_time && song == g_song_src && ts == g_song_time) return;
   g_src_time = t;
-  std::ifstream f(g_src_path, std::ios::binary);
-  std::stringstream ss;
-  ss << f.rdbuf();
+  g_song_src = song;
+  g_song_time = ts;
+  std::string src = ReadAll(g_src_path);
+  if (!song.empty()) {
+    const size_t mark = src.find(kSongMark);
+    if (mark == std::string::npos) {
+      TRACE("[Sandbox] sandbox.hlsl es antiguo: no admite el shader de la cancion");
+    } else {
+      size_t a = src.rfind('\n', mark);
+      a = a == std::string::npos ? 0 : a + 1;
+      const size_t b = std::min(src.find('\n', mark), src.size());
+      const auto line = std::count(src.begin(), src.begin() + static_cast<ptrdiff_t>(b), '\n') + 2;
+      src.replace(a, b - a, "#line 1 \"" + pack->id + ".hlsl\"\n" + ReadAll(song) + "\n#line " + std::to_string(line) +
+                                " \"sandbox.hlsl\"");
+      TRACE("[Sandbox] shader de la cancion: " << song.string());
+    }
+  }
   std::lock_guard<std::mutex> lk(g_mx);
-  g_src_pending = ss.str();
+  g_src_pending = std::move(src);
   g_src_dirty = true;
 }
 
@@ -502,7 +540,8 @@ void OnLogicFrame() {
     g_anchor_log_count.store(0);
   }
   std::array<float, kConsts> c;
-  const bool any = song && Compose(fx, static_cast<float>(ms / 1000.0), c);
+  bool any = song && Compose(fx, static_cast<float>(ms / 1000.0), c);
+  if (song && !g_song_src.empty()) any = true;   // el shader de la cancion se ve siempre
   {
     std::lock_guard lock(Mutex());
     g_particle_level.store(Get().graphics.particles, std::memory_order_relaxed);

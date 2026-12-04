@@ -24,10 +24,14 @@ import copy
 import struct
 
 from qb_io import QbArray, QbFile, QbItem, QbMember, QbStruct
+import anim_origen
+import band_loops
+import camaras_wt
+from pose import Esqueleto
+from ska_bateria import es_de_wt
+from ska_convert import read_ska
+from wt_clipdefs import adapta_ska, clip_baterista, wt_clips
 from wt_clips import PLAY_CLIP, build_clip_structs, ska_info
-from wt_clipdefs import wt_clips
-from ska_convert import convert_wt_to_wor
-from band_loops import FORCE_IDLE, build_loop_events, wor_note_times, wt_sections
 from wor_note import chart_to_note
 from wor_pak import dechnk, read_pak, write_pak
 from wt_chart import qbkey
@@ -52,9 +56,8 @@ SHARED_ANIM = ("anim_notes", "drums_notes", "crowd_notes", "lightshow_notes")
 _DRUM_LOW = {60: 30, 61: 32, 62: 33, 63: 34, 64: 35, 65: 39, 66: 40, 67: 42, 68: 44, 69: 45, 70: 49}
 DRUM_MAP = {**_DRUM_LOW, **{k + 13: v + 56 for k, v in _DRUM_LOW.items()}}
 
-# Numeros de camara que usa WoR en autocutcameras (medido en las 167 canciones vanilla).
-WOR_CAMERAS = {8, 9, 10, 11, 13, 14, 15, 16, 18, 19, 20, 21, 23, 24, 25, 26, 28, 29, 30, 31, 38, 43, 45,
-               46, 48, 57, 58, 60, 61, 62, 63, 68, 69, 74, 75}
+# Tomas de cada pista de camaras de WoR (las usa tambien tools/wormod/validate.py)
+WOR_CAMERAS, WOR_MOMENT_TRACK = camaras_wt.AUTOCUT, camaras_wt.MOMENTO
 
 
 def filter_events(values: list[int], allowed: set[int]) -> list[int]:
@@ -122,84 +125,6 @@ def build_mid_qb(template: bytes, target: str, wt: QbFile, wt_name: str) -> byte
     return q.build()
 
 
-# Notas de camara de momento (momentcameras) en WoR. 3..6 eligen la camara del clip activo
-# (nota 3 -> slot 0, 4 -> slot 1, ...); los clips se reconstruyen en wt_clips.
-WOR_MOMENT_CAMERAS = {3, 4, 5, 6, 33, 35, 36, 64, 65, 94, 95, 96, 97, 98}
-AUTO_CUT_MS = 3000  # duracion de cada corte cuando WT pide camara automatica (nota 110)
-
-
-# Notas de camara de WT que en la pista de autocut de WoR tienen otro numero (igual que hace el
-# conversor WT->GH5 de Addy's Guitar Hero Toolkit): 33-36 son planos de escenario que ademas van a la
-# pista de momento; 40/41 son la orbita (74 en WoR).
-AUTOCUT_REMAP = {33: 8, 34: 13, 35: 23, 36: 18, 40: 74, 41: 74}
-
-
-def _cuts(wt_cameras: list[int], allowed: set[int], remap: dict | None = None) -> list[tuple[int, int, int]]:
-    out = []
-    for i in range(0, len(wt_cameras) - 1, 2):
-        v = wt_cameras[i + 1]
-        note = (v >> 16) & 0xFF
-        if remap:
-            note = remap.get(note, note)
-        if note in allowed:
-            out.append((wt_cameras[i], v & 0xFFFF, note))
-    out.sort()
-    return out
-
-
-def camera_sequence(wt_cameras: list[int], song_end: int) -> list[tuple[int, int, int]]:
-    """Secuencia continua de cortes al estilo WoR (cada corte dura hasta el siguiente).
-
-    Los cortes explicitos de WT se conservan con sus tiempos. Donde WT no tiene corte explicito
-    (zonas de camara automatica / clips) se rellena rotando las camaras que usa la propia cancion."""
-    cuts = _cuts(wt_cameras, WOR_CAMERAS, AUTOCUT_REMAP)
-    if not cuts:
-        return []
-    pool = []
-    for _, _, n in cuts:
-        if n not in pool:
-            pool.append(n)
-    seq: list[tuple[int, int]] = []  # (tiempo, camara)
-    rot = 0
-    starts = [c[0] for c in cuts] + [max(song_end, cuts[-1][0] + cuts[-1][1])]
-    if cuts[0][0] > 0:
-        starts.insert(0, 0)
-        cuts.insert(0, (0, cuts[0][0], cuts[0][2]))
-    for i, (t, length, note) in enumerate(cuts):
-        nxt = starts[i + 1] if i + 1 < len(starts) else t + length
-        seq.append((t, note))
-        # Si el corte de WT termina mucho antes del siguiente, el hueco era camara automatica.
-        t2 = t + max(length, AUTO_CUT_MS)
-        while nxt - t2 >= AUTO_CUT_MS:
-            cam = pool[rot % len(pool)]
-            rot += 1
-            if cam == seq[-1][1] and len(pool) > 1:
-                cam = pool[rot % len(pool)]
-                rot += 1
-            seq.append((t2, cam))
-            t2 += AUTO_CUT_MS
-    out = []
-    for i, (t, cam) in enumerate(seq):
-        end = seq[i + 1][0] if i + 1 < len(seq) else max(song_end, t + AUTO_CUT_MS)
-        out.append((t, min(end - t, 0xFFFF), cam))
-    return out
-
-
-# Pista de momento. Las camaras 3..6 son "la camara 0..3 DEL CLIP QUE ESTA SONANDO": sin un clip con
-# camaras activo no hay nada que seguir y la camara cae al origen, debajo del escenario. Por eso:
-#   * un corte 3..6 de WT solo se deja dentro de un clip activo con camaras suficientes;
-#   * el resto del tiempo se usa una camara normal de escenario que exista tanto en la pista de autocut
-#     como en la de momento (medido en las canciones vanilla). Las de autocut que no existen en la de
-#     momento se cambian por la de su mismo grupo de planos (8-11, 13-16, 18-21, 23-26, 28-31...).
-CLIP_CAMS = {3, 4, 5, 6}
-WOR_MOMENT_TRACK = {3, 4, 5, 6, 8, 9, 13, 14, 18, 19, 23, 24, 26, 28, 29, 31, 33, 35, 36, 43, 45, 57,
-                    60, 62, 63, 64, 65, 68, 69, 75, 94, 95, 96, 97, 98}
-STAGE_CAMS = (WOR_MOMENT_TRACK & WOR_CAMERAS) - CLIP_CAMS
-MOMENT_FOR_AUTO = {c: c for c in STAGE_CAMS}
-MOMENT_FOR_AUTO.update({10: 8, 11: 9, 15: 13, 16: 14, 20: 18, 21: 19, 25: 24, 30: 28, 38: 43,
-                        46: 45, 48: 43, 58: 57, 61: 60, 74: 75})
-
-
 def clip_windows(events: list, clips: dict) -> list[tuple[int, int, set]]:
     """[(inicio, fin, {slots de camara})] de cada Band_PlayClip de los eventos finales."""
     out = []
@@ -226,168 +151,43 @@ def clip_windows(events: list, clips: dict) -> list[tuple[int, int, set]]:
     return out
 
 
-def merge_moment(moment: list, auto: list, windows: list | None = None) -> list:
-    """Pista de momento continua y siempre valida (ver arriba)."""
-    windows = windows or []
-    clip_cuts = []
-    for t, ln, cam in moment:
-        a, b = t, t + ln
-        if cam not in CLIP_CAMS and cam < 90:  # plano de escenario de la pista de momento: va tal cual
-            clip_cuts.append((t, ln, cam))
-            continue
-        for ws, we, slots in windows:
-            slot = cam - 3 if cam < 90 else cam - 89  # 3+i / 90+: camaras del slot i del clip
-            if slot not in slots:
-                continue
-            x, y = max(a, ws), min(b, we)
-            if y - x >= 500:  # trozos de menos de medio segundo no compensan el corte
-                clip_cuts.append((x, y - x, cam))
-    clip_cuts.sort()
-    # Sin solapes entre cortes de clip.
-    mom = []
-    for t, ln, cam in clip_cuts:
-        if mom and t < mom[-1][0] + mom[-1][1]:
-            pt, pl, pc = mom[-1]
-            mom[-1] = (pt, t - pt, pc)
-            if mom[-1][1] <= 0:
-                mom.pop()
-        mom.append((t, ln, cam))
-    out = []
-    for t, ln, cam in auto:
-        cam = MOMENT_FOR_AUTO.get(cam, 8)
-        a, b = t, t + ln
-        for mt, ml, mc in mom:
-            if mt + ml <= a or mt >= b:
-                continue
-            if mt > a:
-                out.append((a, mt - a, cam))
-            a = max(a, mt + ml)
-        if b > a:
-            out.append((a, b - a, cam))
-    out += mom
-    out.sort()
-    return [(t, min(ln, 0xFFFF), c) for t, ln, c in out if ln > 0]
-
-
-def rebuild_moment_track(perf: bytes, windows: list, wt_cameras: list[int], song_end: int) -> bytes:
-    """Reescribe momentcameras con los clips que de verdad suenan en la cancion final."""
-    auto = camera_sequence(wt_cameras, song_end)
-    seq = merge_moment(_cuts(wt_cameras, WOR_MOMENT_CAMERAS), auto, windows)
-    if not seq:
-        return perf
-    count = struct.unpack_from(">I", perf, 8)[0]
-    out = bytearray(perf[:0x1C])
-    off = 0x1C
-    k_cam = qbkey("gh5_camera_note")
-    for _ in range(count):
-        name, n, typ = struct.unpack_from(">III", perf, off)
-        size = 7 if typ == k_cam else 1000
-        body = perf[off + 12: off + 12 + n * size]
-        if name == qbkey("momentcameras"):
-            n, body = len(seq), b"".join(struct.pack(">IHB", *c) for c in seq)
-        out += struct.pack(">III", name, n, typ) + body
-        off += 12 + struct.unpack_from(">I", perf, off + 4)[0] * size
-    return bytes(out)
-
-
-def build_perf(template: bytes, wt_cameras: list[int], song_end: int = 0) -> bytes:
-    """Reescribe el .perf: autocutcameras y momentcameras salen de las camaras de WT."""
-    count = struct.unpack_from(">I", template, 8)[0]
-    out = bytearray(template[:0x1C])
-    off = 0x1C
-    k_cam = qbkey("gh5_camera_note")
-    auto = camera_sequence(wt_cameras, song_end)
-    moment = _cuts(wt_cameras, WOR_MOMENT_CAMERAS)
-    for _ in range(count):
-        name, n, typ = struct.unpack_from(">III", template, off)
-        size = 7 if typ == k_cam else 1000
-        body = template[off + 12: off + 12 + n * size]
-        next_off = off + 12 + n * size
-        if name == qbkey("autocutcameras") and auto:
-            n, body = len(auto), b"".join(struct.pack(">IHB", *c) for c in auto)
-        elif name == qbkey("momentcameras"):
-            # WoR: la pista de momento cubre casi toda la cancion (~85%): camaras de clip (3..6)
-            # donde WT las pide y, en los huecos, los cortes normales de la secuencia.
-            seq = merge_moment(moment, auto)
-            n, body = len(seq), b"".join(struct.pack(">IHB", *c) for c in seq)
-        out += struct.pack(">III", name, n, typ) + body
-        off = next_off
-    if off != len(template):
-        raise ValueError(f".perf con formato inesperado ({off} != {len(template)})")
-    return bytes(out)
-
-
 K_SCR, K_TIME, K_PARAMS = qbkey("scr"), qbkey("time"), qbkey("params")
 K_CLIP, K_EF, K_TF, K_NAME = qbkey("clip"), qbkey("endframe"), qbkey("timefactor"), qbkey("name")
-K_CHARS = qbkey("characters")
+K_CHARS, K_SF = qbkey("characters"), qbkey("startframe")
 PLAY_LOOP = qbkey("Band_PlayLoop")
 
 
-def fix_clip_events(events: list, clips: dict) -> list:
-    """Deja los Band_PlayClip como los de WoR.
-
-    * endframe siempre presente (sin el, el clip no tiene final y el musico queda sin animacion).
-    * timefactor = 1 (todos los clips vanilla lo llevan).
-    * Al TERMINAR el clip se vuelve a pedir el loop actual de cada musico que participa en el, como
-      hace WoR (3000 de 3496 clips vanilla): sin eso se queda tieso / en pose T. Pedirlo en el mismo
-      instante que el clip hace que primero se vea el loop y el clip entre de golpe."""
+def completa_clips(events: list, clips: dict) -> list:
+    """Deja los Band_PlayClip como los de WoR: startframe y endframe siempre presentes e iguales a los del clip (sin
+    endframe el clip no tiene final y el musico queda sin animacion) y timefactor = 1."""
     out = []
-    pending: list[QbStruct] = []
-    current: dict[int, QbStruct] = {}   # musico -> ultimo Band_PlayLoop
     for ev in events:
-        scr = ev.get(K_SCR)
-        if scr == PLAY_LOOP:
-            p = ev.get(K_PARAMS)
-            if isinstance(p, QbStruct) and p.get(K_NAME) is not None:
-                current[p.get(K_NAME)] = ev
-            out.append(ev)
-            continue
-        if scr != PLAY_CLIP or not isinstance(ev.get(K_PARAMS), QbStruct):
-            out.append(ev)
-            continue
-        ev = copy.deepcopy(ev)
         p = ev.get(K_PARAMS)
-        st = clips.get(p.get(K_CLIP))
-        chars = st.get(K_CHARS) if isinstance(st, QbStruct) else None
-        if isinstance(chars, QbArray) and chars.values:
-            # Vanilla: el evento lleva el mismo tramo que el clip (1504 de 1504).
-            if p.get(qbkey("startframe")) is None:
-                p.members.append(QbMember("int", qbkey("startframe"),
-                                          chars.values[0].get(qbkey("startframe")) or 0))
-            if p.get(K_EF) is None:
-                p.members.append(QbMember("int", K_EF, chars.values[0].get(K_EF)))
-        if p.get(K_TF) is None:
-            p.members.append(QbMember("int", K_TF, 1))
+        if ev.get(K_SCR) == PLAY_CLIP and isinstance(p, QbStruct):
+            ev = copy.deepcopy(ev)
+            p = ev.get(K_PARAMS)
+            st = clips.get(p.get(K_CLIP))
+            c = st.get(K_CHARS).values[0] if st is not None else None
+            for k, v in ((K_SF, c and (c.get(K_SF) or 0)), (K_EF, c and c.get(K_EF)), (K_TF, 1)):
+                if p.get(k) is None and v is not None:
+                    p.members.append(QbMember("int", k, v))
         out.append(ev)
-        st = clips.get(p.get(K_CLIP))
-        chars = st.get(K_CHARS) if isinstance(st, QbStruct) else None
-        members = {c.get(K_NAME) for c in chars.values} if isinstance(chars, QbArray) else set()
-        sf, ef = p.get(qbkey("startframe"), 0) or 0, p.get(K_EF)
-        if ef is None or ef <= sf:
+    return out
+
+
+def tramos_de_clip(events: list, clips: dict) -> list[tuple[int, int, set[int]]]:
+    """[(inicio, fin, {musicos})] de cada Band_PlayClip."""
+    out = []
+    for ev in events:
+        p = ev.get(K_PARAMS)
+        st = clips.get(p.get(K_CLIP)) if ev.get(K_SCR) == PLAY_CLIP and isinstance(p, QbStruct) else None
+        if st is None:
             continue
-        end = ev.get(K_TIME, 0) + round((ef - sf) * 1000 / 30)
-        for who in members:
-            loop = current.get(who)
-            if loop is None:
-                continue
-            again = copy.deepcopy(loop)
-            for m in again.members:
-                if m.name == K_TIME:
-                    m.value = end
-            pending.append(again)
-    # Loops de fin de clip: se insertan en orden de tiempo; si antes de ese momento el musico ya
-    # recibe otro loop o clip, el de fin de clip sobra.
-    out.sort(key=lambda e: e.get(K_TIME, 0))
-    final = list(out)
-    for lp in pending:
-        who, t = lp.get(K_PARAMS).get(K_NAME), lp.get(K_TIME, 0)
-        superseded = any(e.get(K_SCR) == PLAY_LOOP and isinstance(e.get(K_PARAMS), QbStruct)
-                         and e.get(K_PARAMS).get(K_NAME) == who and t - 2000 <= e.get(K_TIME, 0) <= t
-                         for e in out)
-        if not superseded:
-            final.append(lp)
-    final.sort(key=lambda e: e.get(K_TIME, 0))
-    return final
+        sf, ef = p.get(K_SF) or 0, p.get(K_EF) or 0
+        if ef > sf:
+            t = ev.get(K_TIME, 0)
+            out.append((t, t + round((ef - sf) * 1000 / 30), {c.get(K_NAME) for c in st.get(K_CHARS).values}))
+    return out
 
 
 def filter_scriptevents(data: bytes, target: str, extra_events: list | None = None,
@@ -403,7 +203,6 @@ def filter_scriptevents(data: bytes, target: str, extra_events: list | None = No
         if loop_builder is not None:
             keep += loop_builder(it.value.values)
         keep.sort(key=lambda e: e.get(k_time, 0))
-        keep = fix_clip_events(keep, clips or {})
         it.value = QbArray("struct", keep) if keep else QbArray("empty", [])
     for name, st in (clips or {}).items():
         old = q.find(name)
@@ -414,20 +213,21 @@ def filter_scriptevents(data: bytes, target: str, extra_events: list | None = No
     return q.build()
 
 
-# Eventos de WT que se pasan a WoR: solo scripts que las canciones vanilla de WoR usan. WT tiene
-# otros (Band_PlayIdle, Band_SetStrumStyle, Band_ForceAllToIdle, Band_SetAnimTempo...) que en WoR
-# dejan al musico quieto en la pose idle (cantante tieso estirando la mano hacia el microfono).
-# Scripts de banda de WT que WoR tambien define (comprobado en qb.pab) y que pasan tal cual.
-# Band_SetStrumStyle no existe en WoR. Band_PlayFacialAnim va al array _facial aparte y Band_PlayLoop
-# se trata en normalize_wt_loop.
+# Scripts de banda de WT que WoR tambien define (comprobado en qb.pab) y que pasan tal cual. Los que NO pasan:
+#   Band_PlayIdle, Band_ForceAllToIdle, Band_SetAnimTempo: WoR los tiene, pero ninguna cancion suya los usa porque con
+#     bucles elegidos por evento dejan al musico quieto en la pose de espera (cantante tieso, con la mano estirada
+#     hacia el microfono). Se traducen a volver a pedir su bucle (band_loops.coloca).
+#   Band_PlaySimpleAnim: asi mueve WT al baterista; se traduce a un clip solo para el (simples_a_clips).
+#   Band_PlayFacialAnim va al array _facial; Band_PlayLoop se trata en normalize_wt_loop.
 WOR_EVENT_SCRIPTS = {PLAY_CLIP} | {qbkey(n) for n in (
     "Band_ChangeFacialAnims", "CameraCutsEffect_FOVPulse", "SetSongHandCamParams", "Band_ShowMic",
     "Band_HideMic", "Band_ShowMic_Stand", "Band_HideMic_stand", "Band_ShowMicStand", "Band_HideMicStand",
-    "Band_ShowMic_microphone", "Band_HideMic_microphone", "Band_PlayIdle", "Band_ForceAllToIdle",
-    "Band_SetAnimTempo", "Band_ClearAnimTempo", "Band_EnableAutoChords", "Band_DisableAutoChords",
+    "Band_ShowMic_microphone", "Band_HideMic_microphone", "Band_EnableAutoChords", "Band_DisableAutoChords",
     "Band_EnableAutoFret", "Band_DisableAutoFret", "Band_EnableAutoStrums", "Band_DisableAutoStrums",
     "Band_SetIKChainTarget", "Band_MoveToNode", "Band_PlayRockinFacialAnim")} | {
     0x754E711B, 0x3B948900, 0x4EF6985B}  # sin nombre conocido; presentes en vanilla / qb.pab
+VUELVE_A_ESPERA = {qbkey("Band_PlayIdle"), qbkey("Band_ForceAllToIdle"), qbkey("bandforcealltoidle")}
+SIMPLE_ANIM = qbkey("Band_PlaySimpleAnim")
 _LOOP_A, _LOOP_B = 0xAA721F56, 0xB58B7593
 _WOR_LOOPS: set | None = None
 
@@ -651,18 +451,52 @@ def loop_pairs(events) -> list[tuple[int, int]]:
     return out
 
 
+# Cada lista gh6_actor_loops son 5 bloques de 50 claves, uno por instrumento, en este orden (sub_821981A0 del juego; el
+# cuarto, bateria, y el quinto van vacios en las 94 canciones de WoR). Cada musico solo carga los de su bloque: un bucle
+# en el bloque de otro no existe para el, y se queda tieso con los brazos estirados hacia el instrumento o el microfono.
+BLOQUE, BLOQUES_PERF = 50, (qbkey("guitarist"), qbkey("bassist"), qbkey("vocalist"))
+
+
+def perf_blocks(perf: bytes) -> list[list[list[int]]]:
+    """Las listas del .perf (hombre, mujer y sus dos alternativas), cada una partida en sus 5 bloques."""
+    out, off = [], 0x1C
+    for _ in range(struct.unpack_from(">I", perf, 8)[0]):
+        _name, n, typ = struct.unpack_from(">III", perf, off)
+        if typ != _K_CAM_NOTE:
+            v = struct.unpack_from(">250I", perf, off + 12)
+            out.append([[x for x in v[i:i + BLOQUE] if x] for i in range(0, 250, BLOQUE)])
+        off += 12 + n * (7 if typ == _K_CAM_NOTE else 1000)
+    return out
+
+
+def bucles_sin_precargar(perf: bytes, events) -> list[tuple[int, int]]:
+    """[(musico, animacion)] de los Band_PlayLoop que no estan en el bloque de ese musico."""
+    listas = perf_blocks(perf)[:2]
+    out = set()
+    for ev in events:
+        p = ev.get(K_PARAMS)
+        if ev.get(K_SCR) != PLAY_LOOP or not isinstance(p, QbStruct) or p.get(K_NAME) not in BLOQUES_PERF:
+            continue
+        i = BLOQUES_PERF.index(p.get(K_NAME))
+        out |= {(p.get(K_NAME), p.get(par)) for par, l in zip((_LOOP_A, _LOOP_B), listas)
+                if p.get(par) and p.get(par) not in l[i]}
+    return sorted(out)
+
+
 def rebuild_perf_lists(perf: bytes, events) -> bytes:
-    """Rehace las listas de precarga del .perf con TODOS los loops que usan los eventos."""
+    """Rehace las listas de precarga del .perf con los bucles que usa cada musico en los eventos."""
     comp = loop_companions()
-    pairs = loop_pairs(events)
     built = {}
-    for key, idx in (("A", 0), ("B", 1)):
-        seq: list[int] = []
-        for h in dict.fromkeys(p[idx] for p in pairs if p[idx]):
-            seq += [h] + list(comp[key].get(h, []))
-        if len(seq) > 250:
-            raise ValueError(f"lista de precarga del .perf demasiado larga ({len(seq)} > 250)")
-        built[key] = struct.pack(">250I", *(seq + [0] * (250 - len(seq))))
+    for key, par in (("A", _LOOP_A), ("B", _LOOP_B)):
+        lista: list[int] = []
+        for musico in BLOQUES_PERF:
+            cabezas = dict.fromkeys(ev.get(K_PARAMS).get(par) for ev in events if ev.get(K_SCR) == PLAY_LOOP
+                                    and isinstance(ev.get(K_PARAMS), QbStruct) and ev.get(K_PARAMS).get(K_NAME) == musico)
+            seq = [x for h in cabezas if h for x in (h, *comp[key].get(h, []))]
+            if len(seq) > BLOQUE:
+                raise ValueError(f"demasiados bucles distintos para un musico ({len(seq)} > {BLOQUE} animaciones)")
+            lista += seq + [0] * (BLOQUE - len(seq))
+        built[key] = struct.pack(">250I", *(lista + [0] * (250 - len(lista))))
     d = bytearray(perf)
     off, j = 0x1C, 0
     for _ in range(struct.unpack_from(">I", d, 8)[0]):
@@ -675,9 +509,56 @@ def rebuild_perf_lists(perf: bytes, events) -> bytes:
     return bytes(d)
 
 
-def build_replacement_pak(template_pak: bytes, target: str, song: WtSong, facial: bool = True) -> bytes:
-    """PAK de WoR (sin comprimir) para la cancion `target` con el contenido de `song`."""
+def simples_a_clips(perf_events: list, ska) -> tuple[list, dict, dict]:
+    """Band_PlaySimpleAnim del baterista -> Band_PlayClip: (eventos, {clip: struct}, {anim: .ska})."""
+    evs, clips, skas = [], {}, {}
+    for ev in perf_events:
+        p = ev.get(K_PARAMS)
+        if ev.get(K_SCR) != SIMPLE_ANIM or not isinstance(p, QbStruct) or p.get(K_NAME) != qbkey("drummer"):
+            continue
+        anim = p.get(qbkey("anim"))
+        data = ska(anim) if anim else None
+        if data is None:
+            continue
+        name = qbkey(f"de_drummer_{anim:08x}")
+        clips[name], skas[anim] = clip_baterista(anim, data), data
+        evs.append(QbStruct([QbMember("int", K_TIME, ev.get(K_TIME, 0)), QbMember("qbkey", K_SCR, PLAY_CLIP),
+                             QbMember("struct", K_PARAMS, QbStruct([QbMember("qbkey", K_CLIP, name)]))]))
+    return evs, clips, skas
+
+
+_ESQUELETOS: dict[tuple, Esqueleto | None] = {}
+
+
+def _esqueleto(origen, nombre: str) -> Esqueleto | None:
+    """Esqueleto del juego de origen. El normal es igual en WT y WoR; el de baterista, no (ver ska_bateria)."""
+    k = (id(origen), nombre)
+    if k not in _ESQUELETOS:
+        d = origen.archivo(qbkey(nombre)) if origen else None
+        _ESQUELETOS[k] = Esqueleto(d) if d else None
+    return _ESQUELETOS[k]
+
+
+def _quita_falsos_bateristas(clips: dict, skas: dict) -> None:
+    """Los clips aproximados reparten las animaciones a ojo: al baterista solo le vale una de bateria (con la de otro, los
+    brazos se le van al suelo)."""
+    for k in list(clips):
+        chars = clips[k].get(K_CHARS)
+        chars.values = [c for c in chars.values if c.get(K_NAME) != qbkey("drummer")
+                        or es_de_wt(read_ska(skas[c.get(qbkey("anim"))]))]
+        if not chars.values:
+            del clips[k]
+
+
+def build_replacement_pak(template_pak: bytes, target: str, song: WtSong, facial: bool = True, origen=None,
+                          informe: dict | None = None) -> bytes:
+    """PAK de WoR (sin comprimir) para la cancion `target` con el contenido de `song`.
+
+    origen: animacion extraida de los juegos (anim_origen.Origenes); por defecto, lo que haya en ani/.
+    informe: si se da, se rellena con lo que se ha traducido y lo que no."""
     target = target.lower()
+    origen = anim_origen.origenes() if origen is None else origen
+    informe = {} if informe is None else informe
     chart = song.chart or load_chart(song)
     chart = copy.copy(chart)
     chart.name = target
@@ -692,45 +573,79 @@ def build_replacement_pak(template_pak: bytes, target: str, song: WtSong, facial
     k_note = qbkey(f"songs{BS}{target}.note")
     k_mid = qbkey(f"songs{BS}{target}.mid.qb")
     k_perf = qbkey(f"songs{BS}{target}.perf")
-    cams_item = wt_qb.find(qbkey(f"{song.name}_cameras_notes"))
-    wt_cams = (cams_item.value.values
-               if cams_item is not None and isinstance(cams_item.value, QbArray) else [])
     ctx = entries[0].ctx if entries else qbkey(target)
+    cams_item = wt_qb.find(qbkey(f"{song.name}_cameras_notes"))
+    wt_cams = (cams_item.value.values if cams_item is not None and isinstance(cams_item.value, QbArray)
+               and cams_item.value.elem == "int" else [])
+    song_end = chart.fretbars[-1] if chart.fretbars else 0
 
-    # Clips de banda (momentos): se reconstruyen a partir de los .ska de la cancion de WT.
-    wt_entries = read_pak(song.pak_path.read_bytes())[0]
+    wt_entries = read_pak(dechnk(song.pak_path.read_bytes()))[0]
+    propias = {e.fullname: e.data for e in wt_entries if e.type == SKA_TYPE}
     perf_it = wt_qb.find(qbkey(f"{song.name}_performance"))
     perf_events = (perf_it.value.values if perf_it is not None and isinstance(perf_it.value, QbArray)
                    and perf_it.value.elem == "struct" else [])
-    k_scr = qbkey("scr")
-    facial_keys = {ev.get(qbkey("params")).get(qbkey("anim")) for ev in perf_events
-                   if ev.get(k_scr) == qbkey("Band_PlayFacialAnim") and ev.get(qbkey("params")) is not None}
-    skas = [ska_info(e.fullname, e.data) for e in wt_entries
-            if e.type == SKA_TYPE and e.fullname not in facial_keys]
-    # 1) Clips con definicion dentro del PAK de WT (la mayoria): traduccion directa, sin perder tramo,
-    #    nodos, IK, manos ni camaras. 2) Los que usan clips globales del juego de origen (no viajan en
-    #    el PAK) se reconstruyen a partir de sus .ska como antes.
-    called = {ev.get(qbkey("params")).get(qbkey("clip")) for ev in perf_events
-              if ev.get(k_scr) == PLAY_CLIP and isinstance(ev.get(qbkey("params")), QbStruct)}
-    def_clips, def_skas, _lost = wt_clips(wt_entries, qbkey(f"{song.name}_fretbars"), called)
-    rest = [ev for ev in perf_events
-            if not (ev.get(k_scr) == PLAY_CLIP and ev.get(qbkey("params")).get(qbkey("clip")) in def_clips)]
-    heur, heur_skas, _report = build_clip_structs(rest, wt_cams,
-                                                  [x for x in skas if x and x.key not in def_skas], chart.vocals)
-    clips = {**heur, **def_clips}
-    clip_skas = set(heur_skas) | def_skas
-    # Eventos de WT que no son faciales (esos van al array _facial): clips, fin de clip, microfono...
-    # Un Band_PlayClip de un clip que no se pudo reconstruir se omite.
-    extra = [normalize_wt_loop(ev) if ev.get(k_scr) == PLAY_LOOP else ev
+    perf_events = [ev for ev in perf_events if isinstance(ev.get(K_PARAMS), QbStruct) or ev.get(K_SCR) != PLAY_CLIP]
+
+    # --- clips: 1) con la definicion que trae la cancion o la global del juego (ani/<juego>): traduccion directa;
+    #     2) sin definicion en ninguna parte: se reconstruyen a partir de sus .ska (aproximado).
+    called = {ev.get(K_PARAMS).get(K_CLIP) for ev in perf_events if ev.get(K_SCR) == PLAY_CLIP}
+    chart_key = qbkey(f"{song.name}_fretbars")
+    clips, clip_skas, inf = wt_clips(wt_entries, chart_key, called, origen, _esqueleto(origen, MUSICO))
+    informe.update(inf, clips_llamados=len(called))
+    informe["aproximados"] = 0
+    if called - set(clips):
+        facial_keys = {ev.get(K_PARAMS).get(qbkey("anim")) for ev in wt_facial_events(wt_qb, song.name)
+                       if isinstance(ev.get(K_PARAMS), QbStruct)}
+        skas = [ska_info(k, d) for k, d in propias.items() if k not in facial_keys and k not in clip_skas]
+        rest = [ev for ev in perf_events if not (ev.get(K_SCR) == PLAY_CLIP and ev.get(K_PARAMS).get(K_CLIP) in clips)]
+        heur, heur_skas, _report = build_clip_structs(rest, wt_cams, [x for x in skas if x], chart.vocals)
+        _quita_falsos_bateristas(heur, propias)
+        informe["aproximados"] = len(set(heur) & called)
+        clips.update({k: v for k, v in heur.items() if k not in clips})
+        clip_skas.update({k: propias[k] for k in heur_skas if k in propias})
+    simples, simple_clips, simple_skas = simples_a_clips(
+        perf_events, lambda k: propias.get(k) or (origen.archivo(k) if origen else None))
+    clips.update(simple_clips)
+    clip_skas.update(simple_skas)
+    informe["baterista"] = len(simples)
+    informe["clips"] = len(called & set(clips))
+
+    # --- eventos: los de WT que WoR entiende + los bucles de cada musico
+    extra = [normalize_wt_loop(ev) if ev.get(K_SCR) == PLAY_LOOP else ev
              for ev in perf_events if wt_event_ok(ev, clips)]
-    tmpl_note = next((e.data for e in entries if e.fullname == k_note), b"")
-    wt_times = sorted(n.time for n in chart.notes.get(("guitar", "expert"), []))
-    sections = wt_sections(wt_qb, song.name, chart.fretbars)
-    idle_times = [ev.get(qbkey("time"), 0) for ev in perf_events if ev.get(k_scr) == FORCE_IDLE]
+    extra = completa_clips(extra + simples, clips)
+    tramos = tramos_de_clip(extra, clips)
+    paradas = [(ev.get(K_TIME, 0), ev.get(K_PARAMS).get(K_NAME) if isinstance(ev.get(K_PARAMS), QbStruct) else None)
+               for ev in perf_events if ev.get(K_SCR) in VUELVE_A_ESPERA]
+    juegos: dict = {}
+    for e in wt_entries:
+        if e.type == EXT_QB and not juegos:
+            try:
+                juegos = anim_origen.juegos_de_bucles(QbFile(e.data), song.name).get("hombre", {})
+            except Exception:       # .qb de la cancion con tipos que no hacen falta
+                continue
+    notas = sorted(n.time for n in chart.notes.get(("guitar", "expert"), []))
+    linea = band_loops.linea_de_bucles(juegos, notas, chart.vocals,
+                                       band_loops.wt_sections(wt_qb, song.name, chart.fretbars), chart.fretbars)
+    propios_de_wt = {ev.get(K_PARAMS).get(K_NAME) for ev in extra if ev.get(K_SCR) == PLAY_LOOP}
+    for musico in band_loops.MUSICOS:       # la cancion ya trae sus Band_PlayLoop: mandan los suyos
+        if qbkey(musico) in propios_de_wt:
+            linea[musico] = [(ev.get(K_TIME, 0), ev.get(K_PARAMS).get(_LOOP_A)) for ev in extra
+                             if ev.get(K_SCR) == PLAY_LOOP and ev.get(K_PARAMS).get(K_NAME) == qbkey(musico)
+                             and ev.get(K_PARAMS).get(_LOOP_A) in wor_role_loops().get(qbkey(musico), {})] \
+                or linea.get(musico, [])
+    extra = [ev for ev in extra if ev.get(K_SCR) != PLAY_LOOP]
+    loops = band_loops.coloca(linea, tramos, paradas)
+    informe["bucles"] = len(loops)
 
     def loop_builder(template_events):
-        return build_loop_events(template_events, wor_note_times(tmpl_note) if tmpl_note else [],
-                                 wt_times, sections, idle_times)
+        t0 = min((ev.get(K_TIME) for ev in loops), default=0)
+        return loops + band_loops.eventos_de_animo(template_events, t0)
+
+    # --- camaras
+    ocupados = {m: band_loops.ocupado(tramos, qbkey(m)) for m in (*band_loops.MUSICOS, "drummer")}
+    auto, momento = camaras_wt.pistas(camaras_wt.de_notas(wt_cams), clip_windows(extra, clips), ocupados, song_end)
+    informe["cortes"], informe["cortes_de_clip"] = len(auto), len(momento)
 
     for e in entries:
         if e.fullname == k_note:
@@ -738,8 +653,8 @@ def build_replacement_pak(template_pak: bytes, target: str, song: WtSong, facial
         elif e.fullname == k_mid:
             e.data = build_mid_qb(e.data, target, wt_qb, song.name)
         elif e.fullname == k_perf:
-            end = chart.fretbars[-1] if chart.fretbars else 0
-            e.data = build_perf(e.data, wt_cams, end)
+            # Listas de precarga = bucles que usan los eventos (si falta uno, ese musico se queda en pose T).
+            e.data = camaras_wt.escribe(e.data, auto, momento)
         elif e.type == EXT_QB:
             try:
                 q = QbFile(e.data)
@@ -748,27 +663,30 @@ def build_replacement_pak(template_pak: bytes, target: str, song: WtSong, facial
             if q.find(qbkey(f"{target}_scriptevents")) is not None:
                 e.data = filter_scriptevents(e.data, target, extra, clips, loop_builder)
 
-    # .ska que usan las animaciones faciales de WT: se anaden despues de los de la plantilla.
-    k_params, k_anim = qbkey("params"), qbkey("anim")
-    needed = set(clip_skas)
+    # --- .ska de los clips y de las caras, pasadas al formato (y al montaje de bateria) de WoR
+    needed = dict(clip_skas)
     for ev in wt_facial_events(wt_qb, song.name):
-        params = ev.get(k_params)
-        if params is not None and params.get(k_anim):
-            needed.add(params.get(k_anim))
+        params = ev.get(K_PARAMS)
+        k = params.get(qbkey("anim")) if params is not None else None
+        if k in propias:
+            needed.setdefault(k, propias[k])
     have = {e.fullname for e in entries if e.type == SKA_TYPE}
-    for e in wt_entries:
-        if e.type == SKA_TYPE and e.fullname in needed and e.fullname not in have:
-            # WT comprime los fotogramas de otra forma: leidos tal cual, los huesos salen estirados.
-            try:
-                e.data = convert_wt_to_wor(e.data)
-            except ValueError:
-                continue
-            e.ctx = ctx
-            entries.append(e)
-            have.add(e.fullname)
-    # Listas de precarga del .perf = loops que usan los eventos finales (si falta uno, ese musico se
-    # queda en pose T / tieso: el juego no lo carga del archivo de loops).
-    k_perf = qbkey(f"songs{BS}{target}.perf")
+    modelo = {e.fullname: e for e in wt_entries if e.type == SKA_TYPE}
+    for k, data in needed.items():
+        if k in have:
+            continue
+        try:
+            data = adapta_ska(data, _esqueleto(origen, BATERISTA))
+        except ValueError:
+            informe["ska_no_convertidas"] = informe.get("ska_no_convertidas", 0) + 1
+            continue
+        e = copy.copy(modelo.get(k) or next(iter(modelo.values()), None) or entries[0])
+        e.type, e.fullname, e.data, e.ctx = SKA_TYPE, k, data, ctx
+        if k not in modelo:
+            e.name = k
+        entries.append(e)
+        have.add(k)
+
     final_events = None
     for e in entries:
         if e.type == EXT_QB:
@@ -778,6 +696,7 @@ def build_replacement_pak(template_pak: bytes, target: str, song: WtSong, facial
     for e in entries:
         if e.fullname == k_perf and final_events is not None:
             e.data = rebuild_perf_lists(e.data, final_events)
-            e.data = rebuild_moment_track(e.data, clip_windows(final_events, clips), wt_cams,
-                                          chart.fretbars[-1] if chart.fretbars else 0)
     return write_pak(entries, header_area=first, last=last)
+
+
+MUSICO, BATERISTA = "GH_Rocker_Male_original", "GH_Rocker_Male_Drummer"

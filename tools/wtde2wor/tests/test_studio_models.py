@@ -22,6 +22,7 @@ sys.path.insert(0, str(ROOT / "DEStudio"))
 
 import song_extras as X  # noqa: E402
 import wor_model as W  # noqa: E402
+from song_package import busca  # noqa: E402
 from wor_pak import read_pak  # noqa: E402
 from wt_chart import qbkey  # noqa: E402
 from editor.song import studio_models as M  # noqa: E402
@@ -30,11 +31,7 @@ BS = "\\"
 
 
 def find_song_mod() -> Path | None:
-    for name in ("last_christmas", "i_dont_love_you"):
-        m = ROOT / "re-wor" / "mods" / name
-        if list((m / "data" / "songs").glob("*_song.pak.xen")):
-            return m
-    return None
+    return next((c.dir for n in ("last_christmas", "i_dont_love_you") if (c := busca(n))), None)
 
 
 def b64(fmt: str, values) -> str:

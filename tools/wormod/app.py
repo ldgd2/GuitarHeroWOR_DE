@@ -209,20 +209,20 @@ class App(tk.Tk):
 
     def validate_mods(self):
         from modules.base import Report
+        from song_package import paks
         from validate import validate_song_pak
 
         def fn():
             rep = Report("Validacion de canciones")
-            for m in self.reg.scan():
-                for p in sorted((m.path / "data" / "songs").glob("*_song.pak.xen")):
-                    n = p.name[: -len("_song.pak.xen")]
-                    try:
-                        res = validate_song_pak(p, n)
-                    except Exception as ex:  # noqa: BLE001
-                        res = [("error", f"no se pudo leer ({ex})")]
-                    for lvl, t in res:
-                        msg = f"{m.folder}/{n}: {'OK - ' if lvl == 'ok' else ''}{t}"
-                        rep.info(msg) if lvl in ("ok", "info") else rep.warn(msg) if lvl == "warn" else rep.error(msg)
+            for p in paks(self.ws.mods):
+                n = p.name[: -len("_song.pak.xen")]
+                try:
+                    res = validate_song_pak(p, n)
+                except Exception as ex:  # noqa: BLE001
+                    res = [("error", f"no se pudo leer ({ex})")]
+                for lvl, t in res:
+                    msg = f"{p.parents[1].name}/{n}: {'OK - ' if lvl == 'ok' else ''}{t}"
+                    rep.info(msg) if lvl in ("ok", "info") else rep.warn(msg) if lvl == "warn" else rep.error(msg)
             return rep
         self.run_task("Validar", fn)
 

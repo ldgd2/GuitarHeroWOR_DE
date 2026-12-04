@@ -50,7 +50,8 @@ script generic_barrel_menu_item_focus
     endif
     re_orig_generic_barrel_menu_item_focus <...>
     if ($re_wt_fonts_loaded = 1)
-        <id> :SE_SetProps menurow_txt_item_font = fontgrid_text_a6_fire menurow_txt_item_rgba = [ 255 255 255 255 ] menurow_highlight_bar_alpha = 0.0
+        <id> :SE_SetProps menurow_txt_item_font = fontgrid_text_a6_fire menurow_txt_item_rgba = @colores.foco@ menurow_highlight_bar_alpha = 0.0
+        @fx.foco@
     endif
 endscript
 
@@ -61,15 +62,16 @@ script generic_barrel_menu_item_unfocus
     endif
     re_orig_generic_barrel_menu_item_unfocus <...>
     if ($re_wt_fonts_loaded = 1)
+        @fx.sin_foco@
         if ($re_wt_dark_rows = 1)
-            <id> :SE_SetProps menurow_txt_item_font = fontgrid_text_a6 menurow_txt_item_rgba = [ 10 10 10 255 ]
+            <id> :SE_SetProps menurow_txt_item_font = fontgrid_text_a6 menurow_txt_item_rgba = @colores.fila_oscura@
             return
         endif
         <id> :Obj_GetIntegerTag tag_name = focusable
         if (<integer_value> = 0)
-            <id> :SE_SetProps menurow_txt_item_font = fontgrid_text_a6 menurow_txt_item_rgba = [ 90 90 90 255 ]
+            <id> :SE_SetProps menurow_txt_item_font = fontgrid_text_a6 menurow_txt_item_rgba = @colores.fila_no@
         else
-            <id> :SE_SetProps menurow_txt_item_font = fontgrid_text_a6 menurow_txt_item_rgba = [ 150 150 150 255 ]
+            <id> :SE_SetProps menurow_txt_item_font = fontgrid_text_a6 menurow_txt_item_rgba = @colores.fila@
         endif
     endif
 endscript

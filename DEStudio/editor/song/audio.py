@@ -20,6 +20,7 @@ from pathlib import Path
 
 from ..core import paths
 from .library import song_path
+from song_package import musica_de
 
 GROUPS = [  # (clave, nombre, archivo, flujos)
     ("drums", "Bateria", "1", None),
@@ -35,7 +36,7 @@ CACHE = paths.CACHE / "audio"
 
 def _music_files(song_id: str) -> dict[str, Path]:
     p = song_path(song_id)
-    music = p.parent.parent / "music"
+    music = musica_de(p)
     base = p.name[: -len("_song.pak.xen")]
     cands = {base.lower(), base[1:].lower()} if base[:1].lower() == "a" else {base.lower()}
     out = {}
@@ -96,7 +97,7 @@ def _decoded(song_id: str) -> dict:
     if not files:
         # Intentar pistas sueltas de audio (stems mp3/wav/ogg/flac de Moises) en data/music
         p = song_path(song_id)
-        music_dir = p.parent.parent / "music"
+        music_dir = musica_de(p)
         loose = {}
         if music_dir.is_dir():
             for f in music_dir.iterdir():

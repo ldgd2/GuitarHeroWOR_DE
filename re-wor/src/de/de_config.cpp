@@ -241,6 +241,7 @@ void Load() {
       c.dev.log_file_opens = (*dev)["log_file_opens"].value_or(c.dev.log_file_opens);
       c.dev.show_fps = (*dev)["show_fps"].value_or(c.dev.show_fps);
       c.dev.debug_build = (*dev)["debug_build"].value_or(c.dev.debug_build);
+      c.dev.live_reload = (*dev)["live_reload"].value_or(c.dev.live_reload);
       c.dev.auto_skip_intro = (*dev)["auto_skip_intro"].value_or(c.dev.auto_skip_intro);
       c.dev.uncapped_fps = (*dev)["uncapped_fps"].value_or(c.dev.uncapped_fps);
       c.dev.target_refresh_rate = (*dev)["target_refresh_rate"].value_or(c.dev.target_refresh_rate);
@@ -387,6 +388,7 @@ bool Save() {
   toml::table dev{{"log_file_opens", c.dev.log_file_opens},
                   {"show_fps", c.dev.show_fps},
                   {"debug_build", c.dev.debug_build},
+                  {"live_reload", c.dev.live_reload},
                   {"auto_skip_intro", c.dev.auto_skip_intro},
                   {"uncapped_fps", c.dev.uncapped_fps},
                   {"target_refresh_rate", c.dev.target_refresh_rate},

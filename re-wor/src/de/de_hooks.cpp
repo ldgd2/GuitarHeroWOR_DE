@@ -437,6 +437,65 @@ extern "C" REX_FUNC(sub_8242ABE8) {
   ctx.r31.u64 = orig_r31;
 }
 
+// El hilo de render espera a que la GPU acabe el frame anterior (bucle de sub_825840F0: while (contador < siguiente)).
+// En la consola preguntaba sin parar; aqui eso era un nucleo entero gastado en esperar. Ahora duerme hasta que la
+// interrupcion de frame presentado (sub_8239FB98) mueve el contador. Si el aviso no llega, despierta solo a los
+// 2 ms y el bucle del juego vuelve a mirar, como siempre.
+constexpr uint32_t kGpuFrameCounter = 0x8298C1F0;   // u64
+constexpr uint32_t kGpuFrameNext = 0x82AA1CEC;      // u32: valor que espera el hilo de render
+extern "C" void __imp__sub_8239FDC0(PPCContext& __restrict ctx, uint8_t* base);
+extern "C" REX_FUNC(sub_8239FDC0) {
+#ifdef _WIN32
+  if (ctx.lr == 0x825841AC) {   // solo ese bucle; los demas solo leen el valor
+    for (int i = 0; i < 64 && REX_LOAD_U64(kGpuFrameCounter) < REX_LOAD_U32(kGpuFrameNext); ++i) YieldProcessor();
+    volatile void* low = REX_RAW_ADDR(kGpuFrameCounter + 4);
+    uint32_t seen = *static_cast<volatile uint32_t*>(low);   // leido antes de comparar: si cambia entre medias, no duerme
+    if (REX_LOAD_U64(kGpuFrameCounter) < REX_LOAD_U32(kGpuFrameNext)) WaitOnAddress(low, &seen, sizeof(seen), 2);
+  }
+#endif
+  __imp__sub_8239FDC0(ctx, base);
+}
+
+// Frame presentado: suma 1 a ese contador. Aqui se despierta al hilo de render.
+extern "C" void __imp__sub_8239FB98(PPCContext& __restrict ctx, uint8_t* base);
+extern "C" REX_FUNC(sub_8239FB98) {
+  __imp__sub_8239FB98(ctx, base);
+#ifdef _WIN32
+  WakeByAddressAll(REX_RAW_ADDR(kGpuFrameCounter + 4));
+#endif
+}
+
+// Los tres hilos de trabajos del motor (deformar personajes, particulas...) esperan encargos en sub_825FF208 con
+// "while (pendientes == 0) WaitForSingleObject(evento, 0)": con 0 ms no se espera nada y cada uno gastaba un nucleo,
+// peleando ademas por el candado del kernel emulado. Ahora miran un momento (los encargos llegan en rafagas) y duermen
+// hasta que se encola uno (sub_82550CA0). El motor suma "pendientes" antes de mirar si hay hilos esperando, asi que el
+// aviso no se pierde; por si acaso, despiertan solos a los 2 ms.
+constexpr uint32_t kJobsPending = 0x8286B308;   // u32
+extern "C" void __imp__sub_822CC440(PPCContext& __restrict ctx, uint8_t* base);
+extern "C" REX_FUNC(sub_822CC440) {   // WaitForSingleObject(objeto, ms)
+#ifdef _WIN32
+  if (ctx.lr == 0x825FF270) {
+    const auto until = std::chrono::steady_clock::now() + std::chrono::microseconds(30);
+    while (REX_LOAD_U32(kJobsPending) == 0 && std::chrono::steady_clock::now() < until) YieldProcessor();
+    uint32_t none = 0;
+    if (REX_LOAD_U32(kJobsPending) == 0) WaitOnAddress(REX_RAW_ADDR(kJobsPending), &none, sizeof(none), 2);
+    if (REX_LOAD_U32(kJobsPending) != 0) {
+      ctx.r3.u64 = 0;
+      return;
+    }
+  }
+#endif
+  __imp__sub_822CC440(ctx, base);
+}
+
+extern "C" void __imp__sub_82550CA0(PPCContext& __restrict ctx, uint8_t* base);
+extern "C" REX_FUNC(sub_82550CA0) {   // hay un trabajo nuevo y algun hilo esperando
+  __imp__sub_82550CA0(ctx, base);
+#ifdef _WIN32
+  WakeByAddressAll(REX_RAW_ADDR(kJobsPending));
+#endif
+}
+
 // Frame LOGICO del motor (espera al hilo de render, mide dt con
 // KeQueryPerformanceCounter y lo guarda en 0x829BB2E0 como double).
 extern "C" void __imp__sub_8242AD60(PPCContext& __restrict ctx, uint8_t* base);
@@ -675,6 +734,8 @@ void OnLogicFrameExtras(PPCContext& ctx, uint8_t* base) {
     sub_825809A0(c, base);
     TRACE("[SkipIntro] videos parados");
   }
+  // Lo que hacemos aqui para el frame del juego: si algo pasa de 3 ms con la cancion en marcha, queda en el registro
+  const auto t0 = std::chrono::steady_clock::now();
   edfx::OnLogicFrame(base);
   ui3d::OnLogicFrame(base);   // interfaces 3D de DE Studio (ordenes de los scripts, recarga)
   battle_input::OnLogicFrame(base);   // modo batalla: trastes bloqueados por los ataques
@@ -685,6 +746,12 @@ void OnLogicFrameExtras(PPCContext& ctx, uint8_t* base) {
   SyncGameMenu(base);
   TickDisplayConfirm(qb_bridge::ScriptsLoaded() ? base : nullptr);
   PerfTick();   // Options > Graphics del juego <-> [graphics]
+  const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+  static int slow_logs = 0;
+  if (ms > 3.0 && slow_logs < 40 && edfx::SongPlaying()) {
+    ++slow_logs;
+    TRACE("[Perf] tareas de la DE: " << ms << " ms en un frame de la cancion");
+  }
 }
 }  // namespace re_wor::de
 #endif

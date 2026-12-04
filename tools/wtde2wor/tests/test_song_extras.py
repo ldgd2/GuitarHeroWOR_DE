@@ -16,6 +16,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 
 import song_extras as X  # noqa: E402
+from song_package import busca  # noqa: E402
 from wor_pak import read_pak  # noqa: E402
 from wt_chart import qbkey  # noqa: E402
 
@@ -29,11 +30,7 @@ NATIVE_RE = re.compile(r"^native (model|pfx|light) (\d+) (\d+)((?: -?[0-9.]+){13
 
 
 def find_song_mod() -> Path | None:
-    for name in ("last_christmas", "i_dont_love_you"):
-        m = ROOT / "re-wor" / "mods" / name
-        if list((m / "data" / "songs").glob("*_song.pak.xen")):
-            return m
-    return None
+    return next((c.dir for n in ("last_christmas", "i_dont_love_you") if (c := busca(n))), None)
 
 
 SPEC = {"objects": [
@@ -51,10 +48,10 @@ class SongExtras(unittest.TestCase):
         self.tmp = Path(tempfile.mkdtemp())
         src = find_song_mod()
         self.mod = self.tmp / src.name
-        (self.mod / "data" / "songs").mkdir(parents=True)
+        (self.mod / "data").mkdir(parents=True)
         self.song, pak = X.song_files(src)
-        shutil.copy2(pak, self.mod / "data" / "songs" / pak.name)
-        self.pak = self.mod / "data" / "songs" / pak.name
+        shutil.copy2(pak, self.mod / "data" / pak.name)
+        self.pak = self.mod / "data" / pak.name
         X.apply(self.mod, None)              # el mod real puede tener ya extras: se parte del pak limpio
         self.orig = self.pak.read_bytes()
 

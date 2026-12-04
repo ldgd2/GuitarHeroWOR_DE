@@ -18,7 +18,7 @@ from ..core.qbjson import struct_to_json
 from qb_io import QbArray, QbFile, QbStruct
 from wor_pak import PakEntry
 
-from .library import load_pak, song_path
+from .library import load_pak, song_path, song_meta
 from .tracks import NOTE_TRACKS, decode_notes, note_section, perf_tracks
 
 EXT_QB = qbkey(".qb")
@@ -39,29 +39,11 @@ def load_project(song_id: str) -> dict:
     name = p.name[:-13].lower()
     ents, _last, _first, compressed = load_pak(p)
 
-    # Cargar metadatos si es un mod con mod.toml
-    mod_name = song_id.partition(":")[2].partition("/")[0] if song_id.startswith("mod:") else ""
-    meta = {}
-    if mod_name:
-        toml_path = paths.MODS / mod_name / "mod.toml"
-        if toml_path.exists():
-            try:
-                for line in toml_path.read_text(encoding="utf-8").splitlines():
-                    line = line.strip()
-                    if "=" in line and not line.startswith("#"):
-                        k, v = line.split("=", 1)
-                        meta[k.strip()] = v.strip().strip('"').strip("'")
-            except Exception:
-                pass
+    mod = song_id.startswith("mod:")
+    meta = song_meta(p) if mod else {"mod": "", "title": name, "artist": "", "year": "", "genre": ""}
 
-    display_title = meta.get("name") or name
-    artist = meta.get("artist") or meta.get("author") or ""
-    year = meta.get("year") or ""
-    genre = meta.get("genre") or ""
-
-    proj = {"version": 1, "song": {"id": song_id, "name": name, "title": display_title, "artist": artist,
-                                   "year": year, "genre": genre, "mod": mod_name, "file": str(p),
-                                   "compressed": compressed, "editable": song_id.startswith("mod:")},
+    proj = {"version": 1, "song": {"id": song_id, "name": name, **meta, "file": str(p),
+                                   "compressed": compressed, "editable": mod},
             "events": [], "clips": {}, "cameras": {"auto": [], "moment": []},
             "facial": [], "notes": {k: [] for k in NOTE_TRACKS}, "fretbars": [], "gems": [], "bandmoments": [], "skas": [],
             "imports": {}}

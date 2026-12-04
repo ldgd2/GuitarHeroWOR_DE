@@ -104,6 +104,7 @@ struct DevConfig {
   bool auto_skip_intro = true;  // Saltar legal/intro automaticamente sin pulsar F
   bool uncapped_fps = false;    // Desbloquear limite de 60 FPS
   int target_refresh_rate = 0;  // 0 = auto/vsync, 60, 120, 144, 240
+  bool live_reload = false;     // releer efectos, interfaces y shaders al guardarlos (para editar con el juego abierto)
   int bridge_port = 8770;       // puente de desarrollo por TCP en 127.0.0.1 (0 = apagado); clave en dev_bridge.json
 };
 
@@ -116,7 +117,7 @@ struct PerfConfig {
 // Configuracion grafica y traduccion (seccion [graphics]).
 struct GraphicsConfig {
   std::string backend = "d3d12";            // API grafica: "d3d12", "vulkan" o "d3d11" (D3D11 para PCs antiguas / APUs)
-  std::string pipeline_mode = "full";       // "full" (Fase 4: 100% nativo sin EDRAM), "hybrid" (Fase 3), "emulated"
+  std::string pipeline_mode = "full";       // render nativo en desarrollo: "full", "hybrid"; solo con REWOR_NATIVE_GFX=1
   std::string render_target_path = "rtv";   // "rtv" (Hardware ROP - rapido para Nvidia/AMD/Intel y patatas), "rov"
   int resolution_scale = 1;                 // 1 = resolucion nativa 1:1 directa (720p->720p, 1080p->1080p)
   int texture_cache_mb = 1024;              // limite de textura (MB) para evitar tirones

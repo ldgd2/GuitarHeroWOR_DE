@@ -29,14 +29,15 @@ def check(cond, msg):
 def main():
     import wor_bridge
     wor_bridge.register()
-    src = next(m for m in (ROOT / "re-wor" / "mods" / n for n in ("last_christmas", "i_dont_love_you"))
-               if list((m / "data" / "songs").glob("*_song.pak.xen")))
+    from song_package import busca, pak_de
+    src = next(c for n in ("last_christmas", "i_dont_love_you") if (c := busca(n))).dir
     tmp = Path(tempfile.mkdtemp(prefix="wor_bridge_test_"))
     try:
         mod = tmp / src.name
-        (mod / "data" / "songs").mkdir(parents=True)
-        pak = next((src / "data" / "songs").glob("*_song.pak.xen"))
-        shutil.copy2(pak, mod / "data" / "songs" / pak.name)
+        (mod / "data").mkdir(parents=True)
+        pak = pak_de(src)
+        antes = pak.read_bytes()
+        shutil.copy2(pak, mod / "data" / pak.name)
         song = pak.name[: -len("_song.pak.xen")]
 
         bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -113,7 +114,7 @@ def main():
         rep = wor_bridge.run_bridge(job, work)
         check(rep.get("ok"), rep)
         check((rep["models"], rep["shots"], rep["fx"]) == (2, 2, 1), rep)
-        edfx = (mod / "data" / "songs" / f"{song}.extras.edfx").read_text(encoding="utf-8").splitlines()
+        edfx = (mod / "data" / f"{song}.extras.edfx").read_text(encoding="utf-8").splitlines()
         check(sum(1 for x in edfx if x.startswith("native model")) == 4, edfx)    # 2 materiales x 2 tramos
         check(sum(1 for x in edfx if x.startswith("shot ")) == 2, edfx)
         check(any(x.startswith("fx flash 2000 500 1") for x in edfx), edfx)
@@ -121,13 +122,13 @@ def main():
         import song_extras as X
         from wor_pak import read_pak
         from wt_chart import qbkey
-        ents = read_pak((mod / "data" / "songs" / pak.name).read_bytes())[0]
+        ents = read_pak((mod / "data" / pak.name).read_bytes())[0]
         for i in range(2):
             key = qbkey("models\\" + X.extra_path(song, i, ".mdl"))
             check(any(e.fullname == key for e in ents), f"falta el modelo {i} en el pak")
         rep2 = wor_bridge.run_bridge({"mod": str(mod), "remove": True}, work)
-        check(rep2.get("ok") and not (mod / "data" / "songs" / f"{song}.extras.edfx").exists(), rep2)
-        check(pak.read_bytes() == (src / "data" / "songs" / pak.name).read_bytes(), "se toco el mod real")
+        check(rep2.get("ok") and not (mod / "data" / f"{song}.extras.edfx").exists(), rep2)
+        check(pak.read_bytes() == antes, "se toco el mod real")
         print("WOR_BRIDGE_TEST OK", rep)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)

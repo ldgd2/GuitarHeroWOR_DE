@@ -598,12 +598,12 @@ SHARED_DESCS = {"dialog_box_bkgd": dlg_fondo, "dialog_box_standard": dlg_aviso, 
                 "menurow_txt_desc": menu_fila, "pause_menu": pausa}
 
 
-def shared_descs(wor_data: Path, keys: dict[int, str], names: list[str]) -> dict[str, bytes]:
+def shared_descs(wor_data: Path, keys: dict[int, str], names: list[str], tabla: dict) -> dict[str, bytes]:
     KEYS.update(keys)
     by = {e.name: e for e in read_pak(dechnk((wor_data / "pak/ui_shared.pak.xen").read_bytes()))[0] if e.type == QB}
     out = {}
     for n in names:
-        fn = SHARED_DESCS[n]
+        fn = tabla[n]
         d = Desc(by[qbkey("uidesc_" + n)].data)
         fn(d)
         out[n] = d.build()
@@ -735,7 +735,7 @@ def replace_keys(v, table: dict[int, int]) -> None:
 
 def build_pak(rel: str, wor_data: Path, t, log: list[str]) -> bytes:
     """t = piezas.Taller: de que juego salen las imagenes."""
-    wt_rel, names, fn, imgs, drop = SCREENS[rel]
+    wt_rel, names, fn, imgs, drop = t.estilo.SCREENS[rel]
     KEYS.update(t.keys)
     raw = (wor_data / rel).read_bytes()
     orig = dechnk(raw)
@@ -777,10 +777,10 @@ def build_pak(rel: str, wor_data: Path, t, log: list[str]) -> bytes:
         if qbkey(n) not in have:
             e = take(IMG, old)
             e.name = e.fullname = qbkey(n)
-            if n in HALF:
+            if n in t.estilo.HALF:
                 e.data = half_height(e.data)
             ents.append(e)
-    for n in WT_DESCS.get(rel, []):
+    for n in t.estilo.WT_DESCS.get(rel, []):
         e = take(QB, "uidesc_" + n)
         e.data = t.plantilla(n, wt_rel)
         q = QbFile(e.data)

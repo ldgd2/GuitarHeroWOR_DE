@@ -10,6 +10,7 @@
 
 #include "core/crash_handler.hpp"
 #include "de/de_config.hpp"
+#include "de/edfx.hpp"
 #include "de/qb_bridge.hpp"
 #include "input/input_factory.hpp"
 #include "input/devices.hpp"
@@ -806,7 +807,7 @@ void RequestOpen() { g_open_request = true; }
 void TickNoControls(uint8_t* base) {
   static Clock::time_point next{};
   static bool fallback = false;
-  if (Clock::now() < next) return;
+  if (Clock::now() < next || edfx::SongPlaying()) return;   // enumerar los teclados para la imagen: nunca en la cancion
   next = Clock::now() + std::chrono::seconds(2);
   bool nobody = false;
   re_wor::input::UpdatePlayerOneFallback(&nobody, false);

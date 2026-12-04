@@ -60,15 +60,15 @@ def main(argv: list[str]) -> int:
         print(f"Detectado: {det.label} [{det.kind}] por {det.module}")
         print(mod.install(det, ws, print).text())
     elif cmd == "validate":
+        from song_package import paks
         from validate import validate_song_pak
-        for m in reg.scan():
-            for p in sorted((m.path / "data" / "songs").glob("*_song.pak.xen")):
-                n = p.name[: -len("_song.pak.xen")]
-                res = validate_song_pak(p, n)
-                bad = [r for r in res if r[0] not in ("ok", "info")]
-                print(f"{m.folder}/{p.name}: " + ("OK" if not bad else ""))
-                for lvl, t in bad:
-                    print(f"   {lvl}: {t}")
+        for p in paks(ws.mods):
+            n = p.name[: -len("_song.pak.xen")]
+            res = validate_song_pak(p, n)
+            bad = [r for r in res if r[0] not in ("ok", "info")]
+            print(f"{p.parents[1].name}/{p.name}: " + ("OK" if not bad else ""))
+            for lvl, t in bad:
+                print(f"   {lvl}: {t}")
     else:
         print(__doc__)
         return 1

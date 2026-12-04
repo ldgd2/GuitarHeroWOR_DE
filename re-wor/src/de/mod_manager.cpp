@@ -10,6 +10,7 @@
 #include <array>
 #include <cctype>
 #include <cstring>
+#include <ctime>
 #include <fstream>
 #include <iterator>
 #include <vector>
@@ -22,6 +23,7 @@
 #include "core/crash_handler.hpp"
 #include "core/path_resolver.hpp"
 #include "de/de_config.hpp"
+#include "mods/song_packages.hpp"
 
 namespace re_wor::de {
 
@@ -350,6 +352,77 @@ bool ModManager::CreateTemplate(const std::string& folder, const std::string& ty
   return true;
 }
 
+namespace {
+// La partida guarda un registro por cancion de la lista: antes de cambiarla se copia. Sin los DLC (00000002), que
+// ocupan gigas y no cambian.
+void BackupSave(size_t added) {
+  namespace fs = std::filesystem;
+  const fs::path user = re_wor::core::get_user_directory();
+  std::error_code ec;
+  if (!fs::is_directory(user, ec)) return;
+  char stamp[32];
+  const std::time_t now = std::time(nullptr);
+  std::strftime(stamp, sizeof stamp, "%Y%m%d_%H%M%S", std::localtime(&now));
+  const fs::path dst = user.parent_path() / "user_backups" / (std::string(stamp) + "_canciones");
+  size_t n = 0;
+  for (auto it = fs::recursive_directory_iterator(user, ec); !ec && it != fs::recursive_directory_iterator();
+       it.increment(ec)) {
+    if (it->path().filename() == "00000002") {
+      it.disable_recursion_pending();
+      continue;
+    }
+    if (!it->is_regular_file(ec)) continue;
+    const fs::path out = dst / fs::relative(it->path(), user, ec);
+    fs::create_directories(out.parent_path(), ec);
+    if (!fs::copy_file(it->path(), out, ec)) throw std::runtime_error("no se pudo copiar la partida: " + ec.message());
+    ++n;
+  }
+  TRACE("[Canciones] la lista cambia (" << added << " anadidas): copia de la partida (" << n << " archivos) en "
+        << dst.string());
+}
+}  // namespace
+
+std::vector<std::pair<std::string, std::filesystem::path>> ModManager::SongFiles(
+    const std::function<std::filesystem::path(const std::string&)>& base) {
+  std::vector<std::pair<std::string, std::filesystem::path>> out;
+  // el juego instalado en otra carpeta: valen las canciones junto a sus assets y las que van con el .exe
+  auto songs = mods::ScanSongs({root_, re_wor::core::get_executable_directory() / "mods"});
+  if (songs.empty()) return out;
+  const auto cache = root_ / "_cache" / "songs";
+  for (auto& s : songs) {
+    if (s.errors.empty()) {
+      try {
+        for (auto& [guest, host] : s.files)
+          if (guest.ends_with(".pak.xen")) host = mods::BuildSongPak(s, cache);
+      } catch (const std::exception& e) {
+        s.errors.push_back(e.what());
+      }
+    }
+    for (const auto& e : s.errors) TRACE("[Canciones] " << s.dir.string() << " no se carga: " << e);
+  }
+  try {
+    std::map<std::string, std::filesystem::path> qb;
+    for (const char* n : {"qb.pak.xen", "qb.pab.xen", "qs.pak.xen", "qs_f.pak.xen", "qs_g.pak.xen", "qs_i.pak.xen",
+                          "qs_s.pak.xen"}) {
+      std::error_code ec;
+      if (const auto p = base(n); std::filesystem::exists(p, ec)) qb[n] = p;
+    }
+    if (!qb.count("qb.pak.xen") || !qb.count("qb.pab.xen")) throw std::runtime_error("faltan data/pak/qb.pak.xen y qb.pab.xen");
+    for (const auto& [n, p] : mods::RegisterSongs(songs, qb, cache, root_ / "songs" / "orden.txt", BackupSave,
+                                                  [](const std::string& m) { TRACE("[Canciones] " << m); }))
+      out.emplace_back("data\\pak\\" + n, p);
+  } catch (const std::exception& e) {
+    TRACE("[Canciones] no se pudo registrar la lista: " << e.what());
+  }
+  for (const auto& s : songs) {
+    if (!s.errors.empty()) continue;
+    for (const auto& [guest, host] : s.files) out.emplace_back(GuestKey(guest), host);
+  }
+  TRACE("[Canciones] " << songs.size() << " carpeta(s) en mods/songs");
+  mods::SetLoadedSongs(std::move(songs));
+  return out;
+}
+
 size_t ModManager::ApplyOverrides(const ResolveBaseFn& resolve_base) {
   std::unique_lock lock(mutex_);
   injected_.clear();
@@ -421,6 +494,18 @@ size_t ModManager::ApplyOverrides(const ResolveBaseFn& resolve_base) {
         }
       }
     }
+  }
+
+  // Canciones en carpeta. La lista y los textos parten de los que ganarian ahora (mods o juego) y los sustituyen.
+  for (auto& [key, host] : SongFiles([&](const std::string& name) {
+         const auto it = files.find("data\\pak\\" + name);
+         return it != files.end() ? it->second.second.host
+                                  : re_wor::core::get_assets_directory() / "data" / "pak" / name;
+       })) {
+    const std::string lower = ToLower(key);
+    const bool list = lower.rfind("data\\pak\\", 0) == 0;
+    if (list) files.erase(lower);
+    files.emplace(lower, std::make_pair(key, Source{SIZE_MAX, "mods/songs", host}));
   }
 
   size_t applied = 0;

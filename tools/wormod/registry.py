@@ -17,7 +17,7 @@ from pathlib import Path
 
 from workspace import Workspace
 
-RESERVED = {"data", "baked", "raw", "song", "_templates", "_cache"}  # igual que mod_manager.cpp
+RESERVED = {"data", "baked", "raw", "song", "songs", "_templates", "_cache"}  # igual que mod_manager.cpp
 TYPES = ["song", "music", "skin", "venue", "highway", "character", "ui", "other"]
 
 

@@ -66,6 +66,7 @@ set(REWOR_SOURCES
     src/de/visual_menu.cpp
     src/de/frame_pacing.cpp
     src/de/engine_fixes.cpp
+    src/de/save_compat.cpp
     src/de/disc_error_guard.cpp
     src/de/language.cpp
     src/de/edfx.cpp
@@ -108,6 +109,9 @@ set(REWOR_SOURCES
     src/diagnostics/stubs.cpp
     src/diagnostics/hang_watchdog.cpp
     src/mods/mod_vfs.cpp
+    src/mods/qb_data.cpp
+    src/mods/song_packages.cpp
+    src/mods/song_objects.cpp
     src/mods/vfs_mod_loader.cpp
     src/plugins/ui_skin_replacer/ui_skin_replacer.cpp
 )
@@ -165,7 +169,7 @@ target_link_libraries(re_wor PRIVATE
 )
 
 if(WIN32)
-    target_link_libraries(re_wor PRIVATE winmm d3d11 d3d12 dxgi d3dcompiler dxguid ole32 shell32)
+    target_link_libraries(re_wor PRIVATE winmm synchronization d3d11 d3d12 dxgi d3dcompiler dxguid ole32 shell32)
 endif()
 
 if(REWOR_ENABLE_DISCORD_RPC)
@@ -252,6 +256,15 @@ if(Python3_Interpreter_FOUND AND (REWOR_QB_SOURCES OR REWOR_QB_PRECOMPILED))
 elseif(REWOR_QB_SOURCES)
     message(WARNING "No se encontro Python 3: los scripts de qb/ (menu Options > Graphics) no se compilaran")
 endif()
+
+# Prueba de las canciones en carpeta (mods/songs) sin abrir el juego. cmake --build . --target song_packages_test
+add_executable(song_packages_test EXCLUDE_FROM_ALL
+    tools/song_packages_test/main.cpp
+    src/mods/qb_data.cpp
+    src/mods/song_packages.cpp
+    src/mods/song_objects.cpp)
+target_include_directories(song_packages_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(song_packages_test PRIVATE rex::core)
 
 # Herramienta fuera de linea del render nativo (docs/RENDER_NATIVO.md, fase 1): traduce los shaders de la 360
 # capturados (cache/shaders/shareable/*.xsh) a HLSL. No forma parte del juego: cmake --build . --target xenos2hlsl

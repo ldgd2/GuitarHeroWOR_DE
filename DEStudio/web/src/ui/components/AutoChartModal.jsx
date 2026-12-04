@@ -15,13 +15,13 @@ export function AutoChartModal({ onClose }) {
   const [progressMsg, setProgressMsg] = useState('');
   const [result, setResult] = useState(null);
 
-  // Intentar sugerir carpeta de pistas (primero en data/music del mod, luego en data/songs)
+  // Intentar sugerir carpeta de pistas (junto al pak o, en los mods antiguos, en data/music)
   useEffect(() => {
     if (P?.song?.file) {
       const p = P.song.file;
       const songsDir = p.substring(0, Math.max(p.lastIndexOf('\\'), p.lastIndexOf('/')));
       const modDir = songsDir.substring(0, Math.max(songsDir.lastIndexOf('\\'), songsDir.lastIndexOf('/')));
-      const musicDir = modDir + (p.includes('/') ? '/music' : '\\music');
+      const musicDir = /[\\/]songs$/i.test(songsDir) ? modDir + (p.includes('/') ? '/music' : '\\music') : songsDir;
       
       setFolderPath(musicDir);
       api('/api/chart/inspect_stems', { path: musicDir })

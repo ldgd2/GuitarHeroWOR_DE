@@ -105,9 +105,9 @@ script re_wt_lobby_row_style id = none on = 0
     font = fontgrid_text_a6
     if (<on> = 1)
         font = fontgrid_text_a6_fire
-        rgba = [ 255 255 255 255 ]
+        rgba = @colores.foco@
     else
-        rgba = [ 110 98 80 255 ]
+        rgba = @colores.sala@
     endif
     if ($re_wt_fonts_loaded = 1)
         SetScreenElementProps id = <resolved_id> font = <font> rgba = <rgba>

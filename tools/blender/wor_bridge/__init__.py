@@ -94,12 +94,13 @@ def _mods(self, context):
     root = project_root()
     items = []
     if root:
-        for pak in sorted((root / "re-wor" / "mods").glob("*/data/songs/*_song.pak.xen")):
-            mod = pak.parents[2]
-            song = pak.name[: -len("_song.pak.xen")]
-            if mod.name.startswith("_"):
-                continue        # mods con muchas canciones (customs convertidas): no son de una sola cancion
-            items.append((str(mod), f"{mod.name} ({song})", str(pak)))
+        mods = root / "re-wor" / "mods"
+        for pak in sorted(mods.glob("songs/*/*/data/*_song.pak.xen")):      # mods/songs/<juego>/<cancion>/data
+            d = pak.parents[1]
+            items.append((str(d), f"{d.name} ({d.parent.name})", str(pak)))
+        for pak in sorted(mods.glob("*/data/songs/*_song.pak.xen")):        # mods antiguos, de una sola cancion
+            if not pak.parents[2].name.startswith("_"):
+                items.append((str(pak.parents[2]), pak.parents[2].name, str(pak)))
     _cache["mods"] = items or [("", "(no hay mods de cancion)", "")]
     return _cache["mods"]
 
@@ -510,9 +511,9 @@ class WOR_OT_load_audio(bpy.types.Operator):
     def execute(self, context):
         scene = context.scene
         mod = Path(scene.wor.mod) if scene.wor.mod else None
-        mp3 = sorted((mod / "data" / "music").glob("*.mp3")) if mod else []
+        mp3 = sorted([*(mod / "data").glob("*.mp3"), *(mod / "data" / "music").glob("*.mp3")]) if mod else []
         if not mp3:
-            self.report({"ERROR"}, "Esta cancion no tiene .mp3 en data/music")
+            self.report({"ERROR"}, "Esta cancion no tiene pistas .mp3 en data")
             return {"CANCELLED"}
         se = scene.sequence_editor or scene.sequence_editor_create()
         strips = getattr(se, "strips", None) or se.sequences

@@ -8,6 +8,26 @@ reconocer = ["z_wedding", "z_heaven", "z_wonderland", "z_vegas", "z_whitebox", "
 [textos]
 entrada = "PULSA UN BOTÓN PARA DARLE CAÑA"
 
+# plano = 1: los menus no usan el escenario 3D (juegos/<id>/wt_ui.q y wt_front.q)
+[menu]
+plano = 0
+
+# Colores que los scripts ponen a las filas. fx.foco = lo que se hace ademas al enfocar una fila de una lista de WoR (<id>)
+[colores]
+fila = "[ 150 150 150 255 ]"            # avisos y pausa
+fila_no = "[ 90 90 90 255 ]"            # opcion que no se puede elegir
+fila_oscura = "[ 10 10 10 255 ]"        # opciones de 'no superada'
+foco = "[ 255 255 255 255 ]"            # con la letra de fuego
+creador = "[ 150 140 120 255 ]"
+emergente = "[ 160 155 145 255 ]"
+sala = "[ 110 98 80 255 ]"
+opcion = "[ 84 72 66 255 ]"             # menu de una cancion en la lista
+opcion_foco = "[ 170 12 10 255 ]"
+estrella = "[ 255 215 0 255 ]"          # resultados
+[fx]
+foco = ""
+sin_foco = ""
+
 # El escenario 3D del menu. Las superficies son las texturas donde se dibujan los menus (clave de su ruta .dds).
 [escenario]
 zona = "z_soundcheck"

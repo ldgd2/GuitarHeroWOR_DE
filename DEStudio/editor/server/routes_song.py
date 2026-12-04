@@ -8,7 +8,7 @@ from ..core import paths
 from ..core import projfile as PF
 from ..formats.ska import ska_full, ska_preview
 from ..song import build as B
-from ..song.library import list_songs
+from ..song.library import list_songs, same_song
 from ..song.project import import_ska, load_project, ska_entry
 from .http import router
 
@@ -17,13 +17,16 @@ SAFE_NAME = re.compile(r"^[A-Za-z0-9_.\-]{1,120}$")
 
 def _saved_file(song_id: str):
     """Proyecto guardado con el formato anterior (JSON suelto en projects/): solo se lee, para no perderlo."""
-    return paths.PROJECTS / (re.sub(r"[^A-Za-z0-9_.-]", "_", song_id) + ".json")
+    f = paths.PROJECTS / (re.sub(r"[^A-Za-z0-9_.-]", "_", song_id) + ".json")
+    if not f.exists() and song_id.startswith("mod:songs/"):     # guardado cuando la cancion estaba en _wtde_customs
+        f = paths.PROJECTS / f"mod__wtde_customs_{song_id.partition('/')[2]}.json"
+    return f
 
 
 def _song_desp(song_id: str):
     """El .desp de la biblioteca que es de esta cancion (o None)."""
     for it in PF.list_library("song"):
-        if it.get("song") == song_id:
+        if same_song(it.get("song"), song_id):
             return PF.library_file(it["file"])
     return None
 

@@ -52,7 +52,7 @@ script re_wt_show_stars
             just = [center center]
             pos_anchor = [center center]
             pos = ((1.0, 0.0) * <x>)
-            rgba = [255 215 0 255]
+            rgba = @colores.estrella@
             z_priority = 6
             scale = 2.2
             alpha = 0

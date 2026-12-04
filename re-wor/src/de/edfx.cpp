@@ -30,15 +30,18 @@
 #include <cctype>
 #include <cfloat>
 #include <fstream>
+#include <map>
 #include <mutex>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <vector>
 
 #include "core/crash_handler.hpp"
 #include "de/de_config.hpp"
 #include "de/mod_manager.hpp"
+#include "mods/song_packages.hpp"
 
 namespace re_wor::de::edfx {
 
@@ -113,9 +116,7 @@ constexpr double kStillMs = 400;
 
 uint32_t ParseHex(const std::string& s) { return static_cast<uint32_t>(std::stoul(s, nullptr, 16)); }
 
-bool Load(const std::filesystem::path& file, Song& out, std::vector<std::pair<uint32_t, double>>& sync) {
-  std::ifstream in(file);
-  if (!in) return false;
+bool Load(std::istream& in, Song& out, std::vector<std::pair<uint32_t, double>>& sync) {
   std::string line;
   if (!std::getline(in, line) || line.rfind("EDFX", 0) != 0) return false;
   Shot* shot = nullptr;
@@ -615,6 +616,22 @@ void Rescan(const std::filesystem::path& mods_root) {
       if (it->is_regular_file(ec) && it->path().extension() == ".edfx") found.push_back(it->path());
     }
   }
+  // Canciones en carpeta: su data.q (modelos, luces...) se traduce aqui. Las de otra carpeta de mods (la del .exe)
+  // no entran en la busqueda de arriba.
+  std::map<std::filesystem::path, const mods::SongPackage*> objects;
+  const std::string canon_root = std::filesystem::weakly_canonical(mods_root, ec).generic_string();
+  for (const auto& s : mods::LoadedSongs()) {
+    for (const auto& q : {s.dir / "data" / "models" / "data.q", s.dir / "data" / "data.q"}) {
+      if (!std::filesystem::exists(q, ec)) continue;
+      objects[q] = &s;
+      found.push_back(q);
+      break;
+    }
+    if (s.dir.generic_string().rfind(canon_root, 0) == 0) continue;
+    for (auto it = std::filesystem::directory_iterator(s.dir / "data", ec);
+         !ec && it != std::filesystem::directory_iterator(); it.increment(ec))
+      if (it->path().extension() == ".edfx") found.push_back(it->path());
+  }
   std::sort(found.begin(), found.end());
   if (!FilesChanged(g_index.load(), found)) return;
   auto* idx = new Index();
@@ -623,7 +640,20 @@ void Rescan(const std::filesystem::path& mods_root) {
     std::vector<std::pair<uint32_t, double>> sync;
     std::error_code e2;
     idx->files.emplace_back(f, std::filesystem::last_write_time(f, e2));
-    if (!Load(f, s, sync)) continue;
+    if (const auto ob = objects.find(f); ob != objects.end()) {
+      try {
+        mods::SongPackage p = *ob->second;
+        p.objects = f;
+        std::istringstream in(mods::ObjectsToEdfx(p));
+        if (!Load(in, s, sync)) continue;
+      } catch (const std::exception& e) {
+        TRACE("[Canciones] " << ob->second->id << ": " << e.what());
+        continue;
+      }
+    } else {
+      std::ifstream in(f);
+      if (!in || !Load(in, s, sync)) continue;
+    }
     std::string key = s.name.empty() ? f.stem().string() : s.name;
     for (auto& ch : key) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
     // Varios .edfx de la misma cancion se juntan (el del editor y <cancion>.extras.edfx de song_extras.py)
@@ -647,6 +677,11 @@ void Rescan(const std::filesystem::path& mods_root) {
   }
   // el indice anterior se deja vivo a proposito: el hook de simbolos puede estar leyendolo en otro hilo
   g_index.store(idx);
+}
+
+std::string LoadedSongName() {
+  std::lock_guard<std::mutex> lk(g_clock_mutex);
+  return g_loaded_song;
 }
 
 bool OnSymbolLookup(uint32_t checksum) {
@@ -1161,12 +1196,33 @@ void ReapplyCamera(uint8_t* base, int point) {
 EdfxOverlay::EdfxOverlay(rex::ui::ImGuiDrawer* drawer) : ImGuiDialog(drawer) {}
 
 void EdfxOverlay::OnDraw(ImGuiIO& io) {
-  // releer los .edfx cada ~3 s (el editor puede recompilar con el juego abierto)
+  // Los efectos de todas las canciones se leen UNA vez, al arrancar: un mod nuevo necesita reiniciar el juego y durante la
+  // cancion no se busca nada en el disco. Solo con [dev] live_reload se releen cada ~3 s (editar con el juego abierto).
+  // Siempre en su propio hilo: con cientos de canciones recorrer mods/ cuesta mas de 100 ms y aqui pararia la imagen.
   static Clock::time_point last_scan{};
-  if (Clock::now() - last_scan > std::chrono::seconds(3)) {
+  static std::atomic<bool> scanning{false};
+  static bool first = true;
+  if ((first || (Get().dev.live_reload && Clock::now() - last_scan > std::chrono::seconds(3))) && !scanning.exchange(true)) {
+    first = false;
     last_scan = Clock::now();
-    const auto& root = ModManager::Instance().root();
-    if (!root.empty()) Rescan(root);
+    std::thread([root = ModManager::Instance().root()] {
+#ifdef _WIN32
+      SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN);
+#endif
+      const auto t0 = Clock::now();
+      try {
+        if (!root.empty()) Rescan(root);
+      } catch (const std::exception& e) {
+        TRACE("[EDFX] no se pudieron releer los efectos: " << e.what());
+      }
+      static bool logged = false;
+      if (!logged) {
+        logged = true;
+        TRACE("[EDFX] busqueda de efectos en mods: "
+              << std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - t0).count() << " ms (en su hilo)");
+      }
+      scanning = false;
+    }).detach();
   }
   const Index* idx = g_index.load();
   if (!idx) return;

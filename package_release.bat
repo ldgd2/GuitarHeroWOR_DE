@@ -1,6 +1,9 @@
 @echo off
 setlocal enabledelayedexpansion
 
+rem   package_release.bat              el juego, ani\ y el formato de las canciones
+rem   package_release.bat canciones    ademas, un zip por carpeta de mods\songs (varios GB)
+
 echo ========================================================
 echo  Guitar Hero: Warriors of Rock - Definitive Edition
 echo  Generador de Paquete con Compresion
@@ -75,6 +78,18 @@ if exist "%BIN_DIR%\guest_image_82000000.bin" (
     copy /y "%BIN_DIR%\guest_image_82000000.bin" "%STAGING_DIR%\" >nul
 )
 
+:: Animacion comun de World Tour (para convertir canciones sin tener que extraer nada)
+if exist "%ROOT_DIR%re-wor\ani\wt\juego.json" (
+    xcopy /e /i /q /y "%ROOT_DIR%re-wor\ani" "%STAGING_DIR%\ani" >nul || goto on_error
+) else (
+    echo [!] Falta re-wor\ani\wt: el paquete ira sin ella ^(python tools\extraer_anim.py --src DATA^)
+)
+
+:: Formato de las canciones, con su plantilla
+copy /y "%ROOT_DIR%re-wor\mods\LEEME.txt" "%STAGING_DIR%\mods\" >nul 2>nul
+xcopy /e /i /q /y "%ROOT_DIR%re-wor\mods\songs\_plantilla" "%STAGING_DIR%\mods\songs\_plantilla" >nul || goto on_error
+copy /y "%ROOT_DIR%re-wor\mods\songs\LEEME.md" "%STAGING_DIR%\mods\songs\" >nul || goto on_error
+
 :: Crear archivo de instrucciones
 (
     echo Guitar Hero: Warriors of Rock - Definitive Edition
@@ -85,6 +100,7 @@ if exist "%BIN_DIR%\guest_image_82000000.bin" (
     echo 2. Si tus datos del juego ("assets"^) estan en otra carpeta o disco,
     echo    el juego abrira una ventana para que selecciones la carpeta la primera vez.
     echo 3. La ruta se guardara automaticamente en "re_wor_de.toml".
+    echo 4. Canciones: una carpeta por cancion en "mods\songs". Formato en "mods\songs\LEEME.md".
     echo.
     echo Fecha de empaquetado: %TIMESTAMP%
 ) > "%STAGING_DIR%\LEEME.txt"
@@ -94,7 +110,7 @@ echo [4/4] Comprimiendo en "%ZIP_NAME%"...
 if not exist "%RELEASE_DIR%" mkdir "%RELEASE_DIR%" 2>nul
 if exist "%ZIP_PATH%" del /f /q "%ZIP_PATH%"
 
-tar -a -c -f "%ZIP_PATH%" -C "%STAGING_ROOT%" GuitarHeroWOR_DE
+"%SystemRoot%\System32\tar.exe" -a -c -f "%ZIP_PATH%" -C "%STAGING_ROOT%" GuitarHeroWOR_DE
 if errorlevel 1 (
     echo [!] Fallo con tar, intentando compresion con PowerShell...
     powershell -NoProfile -Command "Compress-Archive -Path '%STAGING_ROOT%\GuitarHeroWOR_DE' -DestinationPath '%ZIP_PATH%' -Force"
@@ -103,6 +119,18 @@ if errorlevel 1 (
 
 :: Limpiar directorio temporal
 rmdir /s /q "%STAGING_ROOT%" 2>nul
+
+:: Canciones: un zip por juego, que se descomprime encima de la carpeta del juego. Las carpetas de GHWT:DE sin convertir
+:: (con .ini) no van.
+if /i "%~1"=="canciones" (
+    for /d %%G in ("%ROOT_DIR%re-wor\mods\songs\*") do (
+        set "JUEGO=%%~nxG"
+        if not "!JUEGO:~0,1!"=="_" if not exist "%%G\*.ini" (
+            echo     Canciones: !JUEGO!...
+            "%SystemRoot%\System32\tar.exe" -a -c -f "%RELEASE_DIR%\canciones_!JUEGO!_%TIMESTAMP%.zip" -C "%ROOT_DIR%re-wor" "mods/songs/!JUEGO!" || goto on_error
+        )
+    )
+)
 
 echo.
 echo ========================================================

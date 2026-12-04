@@ -1,23 +1,20 @@
 """Convierte canciones custom de GHWT:DE (carpetas con song.ini) en canciones NUEVAS de Warriors of Rock.
 
-No reemplaza ninguna cancion: cada custom recibe su propio nombre interno (wtde_<checksum>) y se
-genera un mod (por defecto mods/_wtde_customs) con:
-  data/songs/<nombre>_song.pak.xen          chart, camaras, luces, clips y animaciones convertidas
-  data/music/<nombre>_{1,2,3,preview}.fsb.xen  audio re-cifrado para WoR
-  data/pak/qb.pak.xen + qb.pab.xen          gh6_songlist_props / gh6_songlist con las entradas nuevas
-  data/pak/qs*.pak.xen                      titulo y artista (textos qskey)
+Cada una recibe su nombre interno (wtde_<checksum>) y su carpeta, re-wor/mods/songs/customs/<cancion>/ (formato en
+re-wor/mods/songs/LEEME.md). La lista y los textos los pone el juego al arrancar (re-wor/src/mods/song_packages.cpp).
 Todo lo que en el PAK de una cancion vanilla depende de su NOMBRE se renombra (items <nombre>_xxx,
 songs/<nombre>.*, <nombre>_rms.qd); la curva de volumen _rms se calcula del audio de la custom.
-El ModManager del juego inserta los archivos nuevos y corrige compress.toc al arrancar.
 
-Uso:  python build_customs.py <carpeta_con_customs> [...] [--out <mod>] [--assets <assets>]
+convierte() la usan tambien convert_ghwt.py (canciones del disco) y las herramientas que aun escriben la lista en un mod
+(patch_qb_pab, patch_qs: register_song.py y universal_mod_converter.py).
+
+Uso:  python build_customs.py <carpeta_con_customs> [...] [--out <carpeta de canciones>] [--assets <assets>] [--force]
 """
 from __future__ import annotations
 
 import argparse
 import copy
 import hashlib
-import json
 import re
 import struct
 import sys
@@ -27,6 +24,9 @@ from pathlib import Path
 from fsb_crypto import load_key_table, wor_decrypt, wor_encrypt, wt_decrypt_file
 from qb_io import QbArray, QbFile, QbItem, QbMember, QbStruct
 from wor_pak import chnk, dechnk, read_pak, write_pak
+import anim_origen
+from song_package import (Cancion, busca, carpeta, escribe, escribe_estado, lee_estado, repetida,
+                          motivo_editada)
 from wor_song import build_replacement_pak
 from wt_song import find_songs, load_chart
 
@@ -210,14 +210,6 @@ def guard_song_list(root: Path, base: Path, names: list[str], motivo: str) -> No
     dst = backup_save(root, motivo)
     if dst:
         print(f"{len(nuevas)} cancion(es) nuevas en la lista: copia de la partida en {dst}")
-
-
-def write_mod_toml(out: Path) -> None:
-    """mod.toml comun: este mod lo escriben build_customs (customs) y convert_ghwt (GHWT) a la vez."""
-    (out / "mod.toml").write_text(
-        'name = "Canciones importadas (GHWT y customs)"\nauthor = "wtde2wor"\nversion = "2"\ntype = "song"\n'
-        'description = "Canciones de GHWT y customs de GHWT:DE convertidas como canciones nuevas"\n',
-        encoding="utf-8")
 
 
 def patch_qb_pab(assets: Path, new_entries: list[QbStruct], names: list[str],
@@ -744,8 +736,37 @@ def source_hash(song) -> str:
     h = hashlib.sha1(str(VERSION).encode())
     for p in [song.pak_path, *sorted(song.audio.values())]:
         st = Path(p).stat()
-        h.update(f"{p}|{st.st_size}|{int(st.st_mtime)}".encode())
+        # sin la ruta: mover o renombrar la carpeta de origen no obliga a convertir otra vez
+        h.update(f"{Path(p).name}|{st.st_size}|{int(st.st_mtime)}".encode())
     return h.hexdigest()
+
+
+def plantilla_pak(assets: Path) -> bytes:
+    """El pak de la cancion del disco que se usa de molde."""
+    return next(p for p in (assets / "data" / "songs").iterdir()
+                if p.name.lower() == f"{TEMPLATE}_song.pak.xen").read_bytes()
+
+
+def convierte(song, ficha: Cancion, molde: bytes, assets: Path, table, origen=None) -> str:
+    """Una cancion de la familia de World Tour -> carpeta completa en ficha.dir. Devuelve de donde sale el volumen."""
+    if song.missing():
+        raise ValueError("falta el audio: " + ", ".join(song.missing()))
+    chart = load_chart(song)
+    end_ms = max((n.time + n.length for v in chart.notes.values() for n in v), default=0)
+    ficha.duration = max(1, round(end_ms / 1000) + 3)
+    informe: dict = {}
+    pak = build_replacement_pak(molde, TEMPLATE, song, origen=origen, informe=informe)
+    pak = rename_song_pak(pak, TEMPLATE, ficha.id)
+    pak, rms_how = set_rms(pak, ficha.id, song)
+    ficha.data.mkdir(parents=True, exist_ok=True)
+    build_audio(song, ficha.id, assets, table, ficha.data)
+    tmp = ficha.pak.with_suffix(".tmp")
+    tmp.write_bytes(pak)            # archivo nuevo para el juego: no esta en compress.toc, va sin comprimir
+    tmp.replace(ficha.pak)
+    escribe(ficha)                  # la ficha, al final: sin ella el juego no mira la carpeta
+    if n := informe.get("aproximados"):     # usa clips de otro juego: regenerar_canciones.py --src DATA_DE_ESE_JUEGO
+        return f"{rms_how}; {n} de {informe.get('clips', 0)} clips de banda aproximados, son de otro juego"
+    return rms_how
 
 
 def main(argv=None) -> int:
@@ -754,9 +775,9 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("sources", nargs="*", default=[str(root / "song")])
     ap.add_argument("--assets", default=str(root / "re-wor" / "assets"))
-    ap.add_argument("--out", default=str(root / "re-wor" / "mods" / "_wtde_customs"))
+    ap.add_argument("--out", default=str(root / "re-wor" / "mods" / "songs"), help="carpeta de canciones")
     ap.add_argument("--keys", default=str(root / "re-wor" / "mods" / "_cache" / "wor_fsb_keys.bin"))
-    ap.add_argument("--force", action="store_true")
+    ap.add_argument("--force", action="store_true", help="convertir otra vez, tambien las editadas en DE Studio")
     a = ap.parse_args(argv)
     assets, out = Path(a.assets), Path(a.out)
     table = load_key_table(a.keys)
@@ -768,74 +789,44 @@ def main(argv=None) -> int:
     if not songs:
         print("No hay canciones custom.")
         return 0
-    state_path = out / "wtde_state.json"
-    state = json.loads(state_path.read_text()) if state_path.exists() and not a.force else {}
-
-    tmpl_pak_path = next(p for p in (assets / "data" / "songs").iterdir()
-                         if p.name.lower() == f"{TEMPLATE}_song.pak.xen")
-    tmpl_pak = tmpl_pak_path.read_bytes()
-    # Plantilla de entrada de la lista: la de la cancion plantilla.
-    pak_d = _load(assets / "data" / "pak" / "qb.pak.xen")
-    pab_d = _load(assets / "data" / "pak" / "qb.pab.xen")
-    tmpl_entry = None
-    for f in _pak_index(pak_d)[:-1]:
-        data = pab_d[f[1]:f[1] + f[2]]
-        if K_PROPS.to_bytes(4, "big") in data:
-            q = QbFile(data)
-            it = q.find(K_PROPS)
-            if it is not None:
-                tmpl_entry = it.value.get(qbkey(TEMPLATE))
-                break
-    if tmpl_entry is None:
-        raise RuntimeError("no se encontro la entrada de la plantilla en gh6_songlist_props")
-
-    entries, names, qs_lines, report = [], [], [], []
+    estado = lee_estado(out)
+    molde = plantilla_pak(assets)
+    if not anim_origen.origenes().juegos:
+        print("AVISO: no hay animacion de World Tour en re-wor/ani/ (python tools/extraer_anim.py --src DATA): los clips "
+              "de banda seran aproximados.")
+    report, bien = [], 0
     for song in songs:
         name = internal_name(song.name)
-        chart = load_chart(song)
-        end_ms = max((n.time + n.length for v in chart.notes.values() for n in v), default=0)
-        dur = max(1, round(end_ms / 1000) + 3)
-        st, lines = props_entry(tmpl_entry, name, song, dur)
-        entries.append(st)
-        names.append(name)
-        qs_lines += lines
         h = source_hash(song)
-        pak_out = out / "data" / "songs" / f"{name}_song.pak.xen"
-        if state.get(name) == h and pak_out.exists():
-            report.append(f"  = {name}: sin cambios")
+        ya = busca(name, out)
+        if ya and not a.force:
+            if estado.get(name) == h:
+                report.append(f"  = {name}: sin cambios")
+                bien += 1
+                continue
+            if motivo := motivo_editada(name, ya.pak):
+                report.append(f"  = {name}: {motivo}, se queda como esta (--force para convertirla otra vez)")
+                bien += 1
+                continue
+        otra = None if ya or a.force else repetida(song.title or song.name, song.artist or "", name, out)
+        if otra:
+            report.append(f"  = {name}: ya esta en {otra.dir.parent.name}/{otra.dir.name} (--force para tener las dos)")
+            bien += 1
             continue
         try:
-            pak = build_replacement_pak(tmpl_pak, TEMPLATE, song)
-            pak = rename_song_pak(pak, TEMPLATE, name)
-            pak, rms_how = set_rms(pak, name, song)
-            pak_out.parent.mkdir(parents=True, exist_ok=True)
-            pak_out.write_bytes(pak)  # archivo nuevo: no esta en compress.toc, va sin comprimir
-            if song.audio:
-                build_audio(song, name, assets, table, out / "data" / "music")
-            state[name] = h
-            report.append(f"  + {name}: {song.title} - {song.artist} (volumen: {rms_how})")
+            anio = re.search(r"\d{4}", song.year or "")
+            ficha = ya or Cancion(name, song.title or song.name, dir=carpeta(name, "customs", song.title or song.name, out))
+            if not ya:
+                ficha.artist, ficha.year = song.artist, int(anio.group()) if anio else 0
+                ficha.author = song.info.get("charter", "") or song.info.get("author", "")
+            how = convierte(song, ficha, molde, assets, table)
+            estado[name] = h
+            escribe_estado(estado, out)
+            bien += 1
+            report.append(f"  + {name}: {song.title} - {song.artist} (volumen: {how})")
         except Exception as ex:  # una custom rota no debe impedir las demas
             report.append(f"  ! {name}: ERROR {ex}")
-            entries.pop()
-            names.pop()
-            del qs_lines[-2:]
-    # se parte de lo que ya tiene el mod (canciones de GHWT de convert_ghwt, customs anteriores): nunca se
-    # quita ni se reordena nada de gh6_songlist
-    qb_base = pak_base(out, assets, "qb.pab.xen")
-    guard_song_list(root, qb_base, names, "customs")
-    qb_pak, qb_pab = patch_qb_pab(qb_base, entries, names)
-    (out / "data" / "pak").mkdir(parents=True, exist_ok=True)
-    (out / "data" / "pak" / "qb.pak.xen").write_bytes(chnk(qb_pak))
-    (out / "data" / "pak" / "qb.pab.xen").write_bytes(chnk(qb_pab))
-    # songstat.pak NO se toca: anadir entradas .stat hace crashear al entrar a quickplay.
-    (out / "data" / "pak" / "songstat.pak.xen").unlink(missing_ok=True)
-    for f in QS_FILES:
-        p = pak_base(out, assets, f) / "data" / "pak" / f
-        if p.exists():
-            (out / "data" / "pak" / f).write_bytes(patch_qs(p, qs_lines))
-    write_mod_toml(out)
-    state_path.write_text(json.dumps(state, indent=1))
-    print(f"{len(names)} cancion(es) custom en {out}")
+    print(f"{bien} cancion(es) custom en {out} (el juego las anade a la lista al arrancar)")
     print("\n".join(report))
     return 0
 

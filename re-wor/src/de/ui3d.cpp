@@ -28,6 +28,7 @@
 
 #include "core/crash_handler.hpp"
 #include "core/path_resolver.hpp"
+#include "de/de_config.hpp"
 #include "de/qb_bridge.hpp"
 #include "de/wui_vm.hpp"
 
@@ -1097,7 +1098,9 @@ void DrawScene(ImDrawList* dl, const ImVec4& r, Scene& s, Play& p, const Frame& 
 void OnLogicFrame(uint8_t* base) {
   static Clock::time_point last_scan{};
   const auto now = Clock::now();
-  if (now - last_scan > std::chrono::seconds(2)) {
+  static bool first = true;   // despues del arranque solo se releen con [dev] live_reload
+  if (first || (Get().dev.live_reload && now - last_scan > std::chrono::seconds(2))) {
+    first = false;
     last_scan = now;
     Rescan();
   }

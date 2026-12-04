@@ -1,7 +1,6 @@
 """Creación de proyectos de canciones personalizadas (Custom Songs) para Warriors of Rock DE."""
 from __future__ import annotations
 
-import re
 import shutil
 from pathlib import Path
 
@@ -9,6 +8,7 @@ from ..core import paths
 from ..core.names import qbkey
 from qb_io import QbFile
 from wor_note import chart_to_note
+from song_package import PAK, Cancion, busca, carpeta, carpeta_de, escribe, genero, paks
 from wor_pak import PakEntry, dechnk, read_pak, write_pak
 from wt_chart import Chart
 from .autochart import apply_chart_to_pak, discover_stems, process_autochart
@@ -18,35 +18,19 @@ BS = chr(92)
 
 def slugify_song_id(title: str) -> str:
     """Convierte un título en un identificador seguro para el archivo de canción (ej: 'Take Me Out' -> 'takemeout')."""
-    s = re.sub(r"[^\w\s-]", "", title.lower())
-    s = re.sub(r"[-\s]+", "_", s).strip("-_")
-    if not s:
+    s = carpeta_de(title)       # minusculas sin acentos, numeros y _: lo unico que admite el juego
+    if s == "cancion":
         s = "custom_song"
     if s[0].isdigit():
         s = "c_" + s
-    return s[:36]
+    return s[:36].strip("_")
 
 
 def find_template_pak() -> tuple[Path, str]:
     """Encuentra un PAK de canción existente para usarlo como plantilla de metadatos y animaciones base."""
-    # 1. Preferir allstar de wtde_customs por ser completo y compatible
-    preferred = paths.MODS / "_wtde_customs" / "data" / "songs" / "wtde_allstar_song.pak.xen"
-    if preferred.exists():
-        return preferred, "wtde_allstar"
-
-    # 2. takemeout
-    tmo = paths.MODS / "takemeout" / "data" / "songs" / "aTakeMeOut_song.pak.xen"
-    if tmo.exists():
-        return tmo, "takemeout"
-
-    # 3. Cualquier mod song pak
-    for mod in paths.MODS.iterdir():
-        if mod.is_dir():
-            for f in (mod / "data" / "songs").glob("*_song.pak.xen"):
-                old_name = f.name[:-13]
-                if old_name.startswith("a") and len(old_name) > 1 and old_name[1].isupper():
-                    old_name = old_name[1:]
-                return f, old_name.lower()
+    todos = paks(paths.MODS)
+    for p in sorted(todos, key=lambda p: not p.name.startswith("wtde_allstar")):     # allstar: completa y probada
+        return p, p.name[:-len(PAK)].lower()
 
     raise FileNotFoundError("No se encontró ningún PAK de canción para usar como plantilla base.")
 
@@ -60,7 +44,6 @@ def create_custom_song(metadata: dict) -> dict:
       year: Año (ej: '2001')
       genre: Género (ej: 'Rock')
       song_id: ID técnico opcional (si no se proporciona se deriva del título)
-      mod_name: Nombre de la carpeta del mod (por defecto igual a song_id)
       bpm: Tempo inicial en BPM (por defecto 120.0)
       stems_folder: Carpeta con stems de Moises (opcional)
       auto_chart: Booleano para generar el chart inmediatamente si hay stems
@@ -72,7 +55,6 @@ def create_custom_song(metadata: dict) -> dict:
 
     raw_id = metadata.get("song_id") or ""
     song_id = slugify_song_id(raw_id if raw_id.strip() else title)
-    mod_name = slugify_song_id(metadata.get("mod_name") or song_id)
 
     try:
         bpm = float(metadata.get("bpm") or 120.0)
@@ -84,26 +66,16 @@ def create_custom_song(metadata: dict) -> dict:
     stems_folder = metadata.get("stems_folder")
     auto_chart = bool(metadata.get("auto_chart", False))
 
-    # Rutas del mod
-    mod_dir = paths.MODS / mod_name
-    songs_dir = mod_dir / "data" / "songs"
-    music_dir = mod_dir / "data" / "music"
+    # Carpeta de la cancion: mods/songs/customs/<titulo>. La ficha se escribe al final: con ella y el audio completo, el
+    # juego la anade a su lista al arrancar.
+    songs_root = paths.MODS / "songs"
+    if busca(song_id, songs_root):
+        raise ValueError(f"ya hay una cancion con el id {song_id}")
+    ficha = Cancion(song_id, title, artist, int(year) if year.isdigit() else 0, genre=genero(genre), author=artist,
+                    dir=carpeta(song_id, "customs", title, songs_root))
+    mod_name = ficha.dir.parent.name
+    songs_dir = music_dir = ficha.data
     songs_dir.mkdir(parents=True, exist_ok=True)
-    music_dir.mkdir(parents=True, exist_ok=True)
-
-    # 1. Escribir mod.toml
-    mod_toml = mod_dir / "mod.toml"
-    mod_content = f"""# Mod para Guitar Hero: Warriors of Rock - Definitive Edition
-name = "{title}"
-artist = "{artist}"
-year = "{year}"
-genre = "{genre}"
-author = "{artist}"
-version = "1.0"
-type = "music"
-description = "{title} - {artist} ({year})"
-"""
-    mod_toml.write_text(mod_content, encoding="utf-8")
 
     # 2. Descubrir stems si se proporcionaron
     discovered = {}
@@ -122,8 +94,6 @@ description = "{title} - {artist} ({year})"
             print(f"[CustomSong] Advertencia al escanear stems: {ex}")
 
     # 2b. Audio que suena en el juego (<id>_1/_2/_3/_preview.fsb.xen): los .mp3 sueltos solo los usa el editor.
-    # La cancion NO entra sola en la lista del juego: anadirla reinicia la partida (ver
-    # tools/wtde2wor/register_song.py, que se lanza a mano).
     if stems_copied:
         try:
             from midi_chart import build_fsb
@@ -184,7 +154,9 @@ description = "{title} - {artist} ({year})"
         except Exception as ex:
             print(f"[CustomSong] Advertencia: no se pudo rehacer la curva de volumen: {ex}")
 
-    song_pak_id = f"mod:{mod_name}/{song_id}_song.pak.xen"
+    ficha.duration = round(duration_ms / 1000)
+    escribe(ficha)
+    song_pak_id = f"mod:songs/{song_id}_song.pak.xen"
 
     # 4. Si se solicitó auto-chart con stems
     chart_summary = None

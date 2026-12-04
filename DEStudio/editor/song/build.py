@@ -136,7 +136,7 @@ def build(proj: dict) -> dict:
     edfx_path = p.with_name(f"{name}.edfx")
     edfx = proj.get("edfx") or ""
     stamp = _dt.datetime.now().strftime("%Y%m%d_%H%M%S")
-    backup = paths.BACKUPS / f"{p.parent.parent.parent.name}__{p.name}.{stamp}"
+    backup = paths.BACKUPS / f"{p.parents[2].name}__{p.name}.{stamp}"
     shutil.copy2(p, backup)
     p.write_bytes(data)
     # objetos 3D en modo "modelo real": modelos de WoR en el pak + <cancion>.studio.edfx (sin ellos, se quitan)
@@ -168,5 +168,5 @@ def restore(song_id: str, backup_name: str) -> str:
 
 def backups_for(song_id: str) -> list[str]:
     p = song_path(song_id)
-    pref = f"{p.parent.parent.parent.name}__{p.name}."
-    return sorted((b.name for b in paths.BACKUPS.glob(pref + "*")), reverse=True)
+    # *__: las copias de antes de mover la cancion a su carpeta llevan el nombre del mod antiguo
+    return sorted((b.name for b in paths.BACKUPS.glob(f"*__{p.name}.*")), key=lambda n: n.rpartition(".")[2], reverse=True)

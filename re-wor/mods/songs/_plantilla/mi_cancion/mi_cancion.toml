@@ -1,0 +1,16 @@
+format = 1
+id = "mi_cancion"
+title = "Mi canción"
+artist = "Mi grupo"
+year = 2026
+duration = 215
+genre = "rock"
+singer = "male"
+author = ""
+
+[difficulty]
+guitar = 5
+bass = 5
+vocals = 5
+drums = 5
+band = 5

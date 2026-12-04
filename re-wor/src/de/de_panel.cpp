@@ -1162,6 +1162,8 @@ void DePanelDialog::DrawDevTab() {
       SetLogFileOpens(cfg.dev.log_file_opens);
       controls_dirty_ = true;
     }
+    if (ImGui::Checkbox("Releer efectos, interfaces y shaders al guardarlos (solo para editar: puede dar tirones)",
+                        &cfg.dev.live_reload)) controls_dirty_ = true;
     Section("Puente local");
     Row("Puerto (0 = apagado)", 120);
     if (ImGui::InputInt("##bridge_port", &cfg.dev.bridge_port, 0)) {
@@ -1315,15 +1317,6 @@ void DePanelDialog::DrawGraphicsTab() {
     }
     RestartTag(g.backend != b.backend);
     Hint("Direct3D 12, Vulkan o Direct3D 11.");
-
-    const char* pipelines[] = {"Nativo", "Hibrido", "Emulador"};
-    int pidx = g.pipeline_mode == "hybrid" ? 1 : g.pipeline_mode == "emulated" ? 2 : 0;
-    Row("Pipeline de Render");
-    if (ImGui::Combo("##pipelinemode", &pidx, pipelines, 3)) {
-      g.pipeline_mode = pidx == 1 ? "hybrid" : pidx == 2 ? "emulated" : "full";
-      changed = true;
-    }
-    RestartTag(g.pipeline_mode != b.pipeline_mode);
   }
 
   // ---------------------------------------------------------------- Pantalla

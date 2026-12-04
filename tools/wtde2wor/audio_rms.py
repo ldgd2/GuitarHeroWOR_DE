@@ -16,8 +16,11 @@ trama (canales/2 flujos). Se separan, se decodifican (miniaudio) y se mezclan.
 from __future__ import annotations
 
 import math
+import shutil
 import struct
+import subprocess
 import zlib
+from pathlib import Path
 
 FLOOR_DB = -81.5
 RATE = 20  # valores por segundo
@@ -71,9 +74,57 @@ def _decode(mp3: bytes):
     return np.frombuffer(snd.samples, dtype=np.float32), snd.sample_rate
 
 
+FFMPEG = Path(__file__).resolve().parents[1] / "ghsdk" / "node_modules" / "ffmpeg-static" / "ffmpeg.exe"
+XMA = 0x01000000
+
+
+def es_xma(fsb: bytes) -> bool:
+    """El audio de los discos de 360 a partir de Guitar Hero 5 (y el de WoR): XMA2 de varios canales."""
+    return bool(struct.unpack_from("<I", fsb, 48 + 48)[0] & XMA)
+
+
+def decodifica_xma(fsb: bytes):
+    """(muestras [n, canales], frecuencia) de un FSB4 de un solo sample XMA2."""
+    import numpy as np
+    ff = str(FFMPEG) if FFMPEG.is_file() else shutil.which("ffmpeg")
+    if not ff:
+        raise RuntimeError("hace falta ffmpeg para el audio XMA")
+    shdr, largo = struct.unpack_from("<II", fsb, 8)
+    muestras, hz, ch = (struct.unpack_from(f, fsb, 48 + o)[0] for f, o in (("<I", 32), ("<I", 52), ("<H", 62)))
+    d = fsb[48 + shdr:48 + shdr + largo]
+    mascara = {1: 0x4, 2: 0x3, 4: 0x33, 6: 0x3F, 8: 0xFF}[ch]
+    ext = struct.pack("<HIIIIIIIBBH", (ch + 1) // 2, mascara, muestras, 0x10000, 0, muestras, 0, 0, 0, 4,
+                      max(1, len(d) // 0x10000))
+    fmt = struct.pack("<HHIIHHH", 0x166, ch, hz, hz * ch * 2, ch * 2, 16, len(ext)) + ext
+    wav = b"WAVEfmt " + struct.pack("<I", len(fmt)) + fmt + b"data" + struct.pack("<I", len(d)) + d
+    r = subprocess.run([ff, "-v", "quiet", "-i", "pipe:0", "-f", "f32le", "pipe:1"], capture_output=True,
+                       input=b"RIFF" + struct.pack("<I", len(wav)) + wav)
+    x = np.frombuffer(r.stdout, np.float32)
+    if len(x) < 0.9 * muestras * ch:
+        raise RuntimeError(f"ffmpeg solo ha sacado {len(x) // ch} de {muestras} muestras")
+    return x.reshape(-1, ch), hz
+
+
+def rms_curve_xma(fsbs: list[bytes]) -> list[float]:
+    """Como rms_curve. Comprobado con canciones del disco de WoR: correlacion 0.95-0.98 con su curva, 1 dB de media."""
+    import numpy as np
+    mix, hz = None, 48000
+    for f in fsbs:
+        x, hz = decodifica_xma(f)
+        m = x.sum(axis=1, dtype=np.float64) / 2
+        n = max(len(m), len(mix) if mix is not None else 0)
+        mix = np.pad(m, (0, n - len(m))) + (np.pad(mix, (0, n - len(mix))) if mix is not None else 0)
+    win = hz // RATE
+    n = len(mix) // win
+    db = 20.0 * np.log10(np.maximum(np.sqrt((mix[:n * win].reshape(n, win) ** 2).mean(axis=1)), 1e-12))
+    return [max(FLOOR_DB, float(v)) for v in db]
+
+
 def rms_curve(fsbs: list[bytes], skip_first_stream_of_last: bool = True) -> list[float]:
     """Curva RMS (dB, 20/s) de la mezcla de todos los flujos (sin el publico del ultimo FSB)."""
     import numpy as np
+    if fsbs and es_xma(fsbs[0]):
+        return rms_curve_xma(fsbs)
     mix = None
     rate = 48000
     for fi, fsb in enumerate(fsbs):

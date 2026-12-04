@@ -405,8 +405,9 @@ void ReWorApp::OnCreateDialogs(rex::ui::ImGuiDrawer* imgui) {
     // Inicializar renderizado nativo (Fase 3: Hibrido / Fase 4: Completo en D3D11 / D3D12 / Vulkan)
     const auto& gfx = re_wor::de::Get().graphics;
     const char* native_env = std::getenv("REWOR_NATIVE_GFX");
-    bool native_active = (gfx.pipeline_mode == "full" || gfx.pipeline_mode == "hybrid") ||
-                         (native_env && (std::strcmp(native_env, "1") == 0 || std::strcmp(native_env, "true") == 0));
+    // El render nativo aun no presenta en la ventana: dibuja cada frame por segunda vez y nadie lo ve (menos FPS y la GPU
+    // mas caliente). Solo para desarrollarlo, con REWOR_NATIVE_GFX=1; lo que diga pipeline_mode no lo enciende.
+    bool native_active = native_env && (std::strcmp(native_env, "1") == 0 || std::strcmp(native_env, "true") == 0);
     if (native_active) {
       if (runtime() && runtime()->graphics_system() && runtime()->graphics_system()->provider()) {
         auto* d3d12_prov = static_cast<rex::ui::d3d12::D3D12Provider*>(runtime()->graphics_system()->provider());

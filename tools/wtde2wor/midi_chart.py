@@ -569,7 +569,7 @@ def main(argv=None) -> int:
     if a.seco:
         return 0
     # fuera de mods/ (el gestor de mods cargaria cualquier carpeta de ahi como un mod)
-    backup = a.respaldo or a.pak.resolve().parents[4] / "user_backups" / "midi" / name
+    backup = a.respaldo or Path(__file__).resolve().parents[2] / "re-wor" / "user_backups" / "midi" / name
     bk = write_note_into_pak(a.pak, ch, backup)
     print(f"  .note escrito en {a.pak} (copia: {bk})")
     if a.musica:

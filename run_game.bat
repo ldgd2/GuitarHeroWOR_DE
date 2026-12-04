@@ -23,7 +23,7 @@ echo  Iniciando Guitar Hero: Warriors of Rock (re-wor)
 echo  Ruta de assets: %ASSETS_DIR%
 echo  Mods activos (Filtros PAK/MODS):
 echo    - characters\ (Skins y personajes)
-echo    - song\       (Canciones y musica)
+echo    - songs\      (Canciones: una carpeta por cancion)
 echo    - venues\     (Escenarios)
 echo ========================================================
 echo [ModLoader] Verificando e importando mods automaticamente...

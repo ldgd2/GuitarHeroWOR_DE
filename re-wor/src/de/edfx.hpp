@@ -58,6 +58,8 @@ std::vector<FxState> ActiveFxNow();
 double SongMsNow();
 // true si hay una cancion sonando de verdad (reloj en marcha; no menu ni pausa)
 bool SongPlaying();
+// Nombre de la ultima cancion cargada (el de sus archivos), "" si ninguna
+std::string LoadedSongName();
 // Vuelve a poner en la camara del escenario la pose que calculo UpdateGameCamera en este frame (si hay toma o efecto
 // de camara). Se llama desde varios puntos del bucle del motor; `point` solo sirve para las estadisticas del registro.
 void ReapplyCamera(uint8_t* base, int point);

@@ -15,7 +15,7 @@ from build_customs import perf_section_key, scriptevents_qb_key
 from qb_io import QbArray, QbFile, QbStruct
 from wor_pak import dechnk, read_pak
 from ska_convert import needs_seek_index
-from wor_song import (WOR_CAMERAS, WOR_EVENT_SCRIPTS, WOR_MOMENT_TRACK, clip_windows, loop_pairs, perf_lists,
+from wor_song import (WOR_CAMERAS, WOR_EVENT_SCRIPTS, WOR_MOMENT_TRACK, bucles_sin_precargar, clip_windows,
                       wor_loop_anims, wor_role_loops)
 
 
@@ -205,7 +205,7 @@ def validate_song_pak(pak_path: Path, name: str) -> list[tuple[str, str]]:
     perf = by_full.get(qk(f"songs{BS}{name}.perf"))
     if perf is not None:
         t = perf.data
-        cnt, off, song_len, moment = struct.unpack_from(">I", t, 8)[0], 0x1C, 0, 0
+        cnt, off = struct.unpack_from(">I", t, 8)[0], 0x1C
         for _ in range(cnt):
             nm, n, typ = struct.unpack_from(">III", t, off)
             size = 7 if typ == qk("gh5_camera_note") else 1000
@@ -217,11 +217,9 @@ def validate_song_pak(pak_path: Path, name: str) -> list[tuple[str, str]]:
                     out.append(("error", f"camaras {bad_ids} que esa pista de WoR no tiene "
                                          "(camara bajo el escenario o congelada)"))
                 if nm == qk("autocutcameras"):
-                    song_len = max((a + b for a, b, _ in ent), default=0)
                     if not ent:
                         out.append(("error", "sin cortes de camara (autocut vacio)"))
                 elif nm == qk("momentcameras"):
-                    moment = sum(b for _, b, _ in ent)
                     # Camaras 3..6 = camaras del clip que suena: sin clip activo caen bajo el escenario.
                     wins = clip_windows(events, clips)
                     orphan = sum(ln for t, ln, c in ent if 3 <= c <= 6 and not any(
@@ -231,9 +229,6 @@ def validate_song_pak(pak_path: Path, name: str) -> list[tuple[str, str]]:
                         out.append(("warn", f"{100 * orphan // total}% de la pista de momento usa camaras de "
                                             "clip sin clip sonando (camara bajo el escenario)"))
             off += 12 + n * size
-        if song_len and moment / song_len < 0.6:
-            out.append(("warn", f"pista de camaras de momento cubre solo {100 * moment // song_len}% "
-                                "(vanilla ~85%)"))
         # Secciones de precarga: nombre ligado a la cancion y todos los loops usados dentro.
         secs, off = [], 0x1C
         for _ in range(cnt):
@@ -244,13 +239,10 @@ def validate_song_pak(pak_path: Path, name: str) -> list[tuple[str, str]]:
         if [s for i, s in enumerate(secs) if s != perf_section_key(name, i)]:
             out.append(("error", ".perf con secciones de precarga de otra cancion: el juego no las "
                                  "encuentra (banda en pose T / tieso)"))
-        lists = perf_lists(t)
-        if len(lists) >= 2:
-            missing = {a for a, _ in loop_pairs(events) if a not in lists[0]} | \
-                      {b for _, b in loop_pairs(events) if b not in lists[1]}
-            if missing:
-                out.append(("error", f"{len(missing)} animacion(es) de loop sin precargar en el .perf "
-                                     "(ese musico queda en pose T / tieso)"))
+        missing = bucles_sin_precargar(t, events)
+        if missing:
+            out.append(("error", f"{len(missing)} animacion(es) de loop fuera del bloque de su musico en el .perf "
+                                 "(se queda tieso, con los brazos estirados)"))
     if not any(l == "error" for l, _ in out):
         out.insert(0, ("ok", f"{n_clip} clips, {len(events)} eventos, {len(skas)} animaciones"))
     return out

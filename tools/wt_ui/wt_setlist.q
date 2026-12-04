@@ -237,11 +237,11 @@ script songlist_options_add_item
         re_orig_songlist_options_add_item <...>
         return <...>
     endif
-    re_orig_songlist_options_add_item <...> text_unfocus_color = [ 84 72 66 255 ] text_focus_color = [ 170 12 10 255 ]
+    re_orig_songlist_options_add_item <...> text_unfocus_color = @colores.opcion@ text_focus_color = @colores.opcion_foco@
     if GetScreenElementChildren id = songlist_options_vmenu
         GetArraySize <children>
         row = (<children> [ (<array_size> - 1) ])
-        <row> :SE_SetProps menurow_txt_item_font = fontgrid_text_a6 menurow_txt_item_rgba = [ 84 72 66 255 ] menurow_txt_item_dims = (360.0, 40.0)
+        <row> :SE_SetProps menurow_txt_item_font = fontgrid_text_a6 menurow_txt_item_rgba = @colores.opcion@ menurow_txt_item_dims = (360.0, 40.0)
     endif
 endscript
 
@@ -253,7 +253,7 @@ script songlist_options_focus
     endif
     re_orig_songlist_options_focus <...>
     if ($re_wt_set_on = 1)
-        <id> :SE_SetProps menurow_txt_item_font = fontgrid_text_a6 menurow_txt_item_rgba = [ 170 12 10 255 ] menurow_highlight_bar_alpha = 0.0
+        <id> :SE_SetProps menurow_txt_item_font = fontgrid_text_a6 menurow_txt_item_rgba = @colores.opcion_foco@ menurow_highlight_bar_alpha = 0.0
     endif
 endscript
 
@@ -264,6 +264,6 @@ script songlist_options_unfocus
     endif
     re_orig_songlist_options_unfocus <...>
     if ($re_wt_set_on = 1)
-        <id> :SE_SetProps menurow_txt_item_font = fontgrid_text_a6 menurow_txt_item_rgba = [ 84 72 66 255 ]
+        <id> :SE_SetProps menurow_txt_item_font = fontgrid_text_a6 menurow_txt_item_rgba = @colores.opcion@
     endif
 endscript

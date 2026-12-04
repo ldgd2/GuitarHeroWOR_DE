@@ -340,6 +340,8 @@ std::filesystem::path get_mods_directory() {
 }
 
 std::filesystem::path get_user_directory() {
+  // pruebas: otra carpeta de partidas, para no tocar la de verdad
+  if (const char* dir = std::getenv("REWOR_USER_DIR"); dir && *dir) return dir;
   return get_base_directory() / "user";
 }
 

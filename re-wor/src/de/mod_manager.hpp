@@ -121,6 +121,10 @@ class ModManager {
   };
 
   void RescanLocked();
+  // Canciones en carpeta (mods/songs): archivos que anaden al juego, ruta en el juego -> archivo. base(nombre) da el
+  // archivo de data/pak que se usaria ahora.
+  std::vector<std::pair<std::string, std::filesystem::path>> SongFiles(
+      const std::function<std::filesystem::path(const std::string&)>& base);
 
   std::filesystem::path root_;
   std::string mount_path_ = "\\Device\\Harddisk0\\Partition1";

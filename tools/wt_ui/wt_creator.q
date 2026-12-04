@@ -13,7 +13,7 @@ endscript
 script ui_create_character_selection
     re_orig_ui_create_character_selection <...>
     if ScreenElementExists id = character_select_num_custom_profiles
-        character_select_num_custom_profiles :SE_SetProps pos = (186.0, 240.0) dims = (318.0, 34.0) font = fontgrid_text_a6 rgba = [ 150 140 120 255 ]
+        character_select_num_custom_profiles :SE_SetProps pos = (186.0, 240.0) dims = (318.0, 34.0) font = fontgrid_text_a6 rgba = @colores.creador@
     endif
 endscript
 
@@ -27,9 +27,9 @@ endscript
 script re_wt_row_on prefix = text
     if ($re_wt_fonts_loaded = 1)
         if (<prefix> = text)
-            <id> :SE_SetProps generic_menu_smenu_textitem_text_font = fontgrid_text_a6_fire generic_menu_smenu_textitem_text_rgba = [ 255 255 255 255 ]
+            <id> :SE_SetProps generic_menu_smenu_textitem_text_font = fontgrid_text_a6_fire generic_menu_smenu_textitem_text_rgba = @colores.foco@
         else
-            <id> :SE_SetProps generic_menu_smenu_iconitem_text_font = fontgrid_text_a6_fire generic_menu_smenu_iconitem_text_rgba = [ 255 255 255 255 ]
+            <id> :SE_SetProps generic_menu_smenu_iconitem_text_font = fontgrid_text_a6_fire generic_menu_smenu_iconitem_text_rgba = @colores.foco@
         endif
     endif
 endscript
@@ -37,9 +37,9 @@ endscript
 script re_wt_row_off prefix = text
     if ($re_wt_fonts_loaded = 1)
         if (<prefix> = text)
-            <id> :SE_SetProps generic_menu_smenu_textitem_text_font = fontgrid_text_a6 generic_menu_smenu_textitem_text_rgba = [ 150 140 120 255 ]
+            <id> :SE_SetProps generic_menu_smenu_textitem_text_font = fontgrid_text_a6 generic_menu_smenu_textitem_text_rgba = @colores.creador@
         else
-            <id> :SE_SetProps generic_menu_smenu_iconitem_text_font = fontgrid_text_a6 generic_menu_smenu_iconitem_text_rgba = [ 150 140 120 255 ]
+            <id> :SE_SetProps generic_menu_smenu_iconitem_text_font = fontgrid_text_a6 generic_menu_smenu_iconitem_text_rgba = @colores.creador@
         endif
     endif
 endscript
@@ -103,7 +103,7 @@ script menu_list_focus
     re_orig_menu_list_focus <...>
     if ($re_wt_fonts_loaded = 1)
         if ScreenElementExists id = <id>
-            <id> :SE_SetProps generic_list_menu_item_text_font = fontgrid_text_a6_fire generic_list_menu_item_text_rgba = [ 255 255 255 255 ]
+            <id> :SE_SetProps generic_list_menu_item_text_font = fontgrid_text_a6_fire generic_list_menu_item_text_rgba = @colores.foco@
         endif
     endif
 endscript
@@ -112,7 +112,7 @@ script menu_list_unfocus
     re_orig_menu_list_unfocus <...>
     if ($re_wt_fonts_loaded = 1)
         if ScreenElementExists id = <id>
-            <id> :SE_SetProps generic_list_menu_item_text_font = fontgrid_text_a6 generic_list_menu_item_text_rgba = [ 160 155 145 255 ]
+            <id> :SE_SetProps generic_list_menu_item_text_font = fontgrid_text_a6 generic_list_menu_item_text_rgba = @colores.emergente@
         endif
     endif
 endscript

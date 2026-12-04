@@ -10,8 +10,16 @@
 /re-wor/user/
 /re-wor/user_backups/
 /re-wor/mods/*
+# el formato de las canciones si se sube; las canciones no
+!/re-wor/mods/songs/
+/re-wor/mods/songs/*
+!/re-wor/mods/songs/LEEME.md
+!/re-wor/mods/songs/_plantilla/
 /mods/*
 /song/
+# animacion extraida de los juegos (tools/extraer_anim.py); solo se sube la explicacion
+/re-wor/ani/*
+!/re-wor/ani/LEEME.md
 *.iso
 *.xex
 *.xen

@@ -74,6 +74,10 @@ float Dark(float2 p) {
   return a;
 }
 
+// Shader propio de una cancion (mods/songs/<juego>/<cancion>/shader/*.hlsl): define esta misma funcion y sustituye a la
+// linea de abajo mientras suena. col = escenario ya filtrado, uv = 0..1. Puede usar Sample, hash, hsv, g_res...
+float3 SongImage(float3 col, float2 uv) { return col; }   //@SONG_SHADER@
+
 float4 PSMain(VOut i) : SV_Target {
   float W = g_res.x, H = g_res.y, T = g_res.z;
   float2 p = i.uv * float2(W, H);
@@ -120,6 +124,7 @@ float4 PSMain(VOut i) : SV_Target {
   float3 lin = col;
   col = float3(dot(g_m0.xyz, lin), dot(g_m1.xyz, lin), dot(g_m2.xyz, lin)) + float3(g_m0.w, g_m1.w, g_m2.w);
   col = saturate(col);
+  col = SongImage(col, uv);
   // bloom (resplandor)
   if (g_blur.z > 0) {
     float3 b = 0;

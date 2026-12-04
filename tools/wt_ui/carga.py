@@ -34,6 +34,12 @@ def video_xbox(d: bytes) -> bytes:
     return bytes(out)
 
 
+def dura(d: bytes) -> float:
+    """Segundos de un video "iKIB" (fotogramas y fotogramas por segundo de su cabecera)."""
+    fotogramas, num, den = (int.from_bytes(d[o:o + 4], "big") for o in (8, 28, 32))
+    return fotogramas * den / num
+
+
 def _limpia(s: str) -> str:
     s = s.replace("\\L", "").replace("\\_", " ").replace("Èchale", "Échale")
     for a, b in (("’", "'"), ("‘", "'"), ("“", "'"), ("”", "'"), ("œ", "oe"), ("…", "..."), ("–", "-"), ('"', "'"), ("\\", "")):
@@ -60,5 +66,6 @@ def construye(j: Juego) -> dict[str, bytes]:
     q += ["    endswitch", "    return tips = <tips>", "endscript", ""]
     # nombre propio: dos temas pueden traer cada uno su video
     pelicula = f"{j.prefijo}_loading"
-    j.f["carga"] = dict(c, guion="\n".join(q), pelicula=pelicula)
-    return {f"data/movies/{pelicula}.bik.xen": video_xbox(video.read_bytes())}
+    v = video_xbox(video.read_bytes())
+    j.f["carga"] = dict(c, guion="\n".join(q), pelicula=pelicula, dura_s=round(dura(v), 2))
+    return {f"data/movies/{pelicula}.bik.xen": v}

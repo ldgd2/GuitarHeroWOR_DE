@@ -8,10 +8,9 @@ y, ademas, los escenarios y personajes de los discos que ya esten en re-wor/asse
 (tools/port_ghwt_assets.py los copia de tu GHWT).
 
 Que hace con cada cosa:
-  canciones   las custom (carpeta con song.ini) las convierte tools/wtde2wor/build_customs.py en el mod
-              re-wor/mods/_wtde_customs (mismo mod que tools/convert_ghwt.py para las del disco de GHWT).
-              La lista de canciones solo crece y en el mismo orden; antes de que crezca se copia la partida
-              (re-wor/user) a re-wor/user_backups.
+  canciones   las custom (carpeta con song.ini) las convierte tools/wtde2wor/build_customs.py en
+              re-wor/mods/songs/customs/<cancion> (formato: re-wor/mods/songs/LEEME.md). El juego las anade a su
+              lista al arrancar y copia antes la partida.
   escenarios  los registra en LevelZones / LevelZoneArray (los de WoR no se tocan) y escribe su pak en el
               mod re-wor/mods/_importados con las luces convertidas a WoR (tools/wtde2wor/venue_lights.py:
               banco de instantaneas .snp y mapping completo). Sin eso se ven negros: WoR solo enciende las
@@ -57,6 +56,7 @@ sys.path.insert(0, str(RE_WOR / "tools"))
 # Carpetas de entrada (las de cada tipo); el contenido se reconoce por su .ini, no por la carpeta en la que
 # esta: un personaje dentro de song/ tambien vale.
 INPUT_KINDS = ["song", "songs", "character", "characters", "venue", "venues"]
+SIN_CONVERTIR = ("song.ini", "character.ini", "venue.ini")      # carpeta de GHWT:DE tal cual (re-wor/src/mods/song_packages.cpp)
 INPUT_ROOTS = [DATA / "pak" / "mods", DATA / "pak" / "mod", MODS, REPO_ROOT / "mods"]
 
 # Zonas del disco de WoR: nunca se registran como importadas.
@@ -182,6 +182,9 @@ def input_dirs() -> list[Path]:
     for r in INPUT_ROOTS:
         for k in INPUT_KINDS:
             d = r / k
+            if d == MODS / "songs":     # aqui estan las instaladas (<juego>/<cancion>): solo las carpetas sin convertir
+                dirs += [x for x in sorted(d.glob("*/")) if any((x / i).is_file() for i in SIN_CONVERTIR)]
+                continue
             if d.is_dir() and d not in dirs:
                 dirs.append(d)
     return dirs
@@ -623,7 +626,7 @@ def import_songs(force: bool, quiet: bool) -> None:
         print(f"  [!] canciones: falta {keys.relative_to(REPO_ROOT)} (lo crea setup.bat), no se convierten")
         return
     import build_customs
-    args = [str(d) for d in dirs] + ["--out", str(SONGS_MOD), "--assets", str(ASSETS), "--keys", str(keys)]
+    args = [str(d) for d in dirs] + ["--out", str(MODS / "songs"), "--assets", str(ASSETS), "--keys", str(keys)]
     if force:
         args.append("--force")
     try:

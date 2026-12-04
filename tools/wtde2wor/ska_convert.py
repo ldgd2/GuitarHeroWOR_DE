@@ -292,11 +292,51 @@ def write_wor_ska(s: Ska) -> bytes:
             out += struct.pack(f">{s.num_bones}i", *row)
     total = len(out)
     struct.pack_into(">IIiiiiii", out, 0, total, 0x20, 500, p_bones, -1, -1, p_partial, 0)
-    struct.pack_into(">IIfHH", out, 0x20, 0x68, flags, s.duration, s.num_bones, s.quat_frames)
+    struct.pack_into(">IIfHH", out, 0x20, 0x68, flags, s.duration, s.num_bones, s.quat_frames & 0xFFFF)
     out[0x30:0x70] = s.floats
-    struct.pack_into(">HHiiiii", out, 0x70, s.trans_frames, len(s.custom), p_custom, p_quat, p_trans,
+    struct.pack_into(">HHiiiii", out, 0x70, s.trans_frames & 0xFFFF, len(s.custom), p_custom, p_quat, p_trans,
                      p_qsize, p_tsize)
     return bytes(out)
+
+
+# Error maximo al quitar claves: 0.05 grados y 0.8 mm (no se ve; las de WoR vienen igual de aligeradas).
+TOL_ROT, TOL_TRA = 14.0, 8e-4
+
+
+def _aligera(keys: list, tol: float) -> list:
+    """Quita las claves que salen solas interpolando las de al lado."""
+    n = len(keys)
+    if n < 3:
+        return keys
+    out, ini, fin = [keys[0]], 0, 2
+    while fin < n:
+        k0, k1 = keys[ini], keys[fin]
+        dt = (k1[0] - k0[0]) or 1
+        ok = fin - ini <= 60
+        for m in range(fin - 1, ini, -1):
+            if not ok:
+                break
+            k = keys[m]
+            f = (k[0] - k0[0]) / dt
+            ok = (abs(k0[1] + (k1[1] - k0[1]) * f - k[1]) <= tol and abs(k0[2] + (k1[2] - k0[2]) * f - k[2]) <= tol
+                  and abs(k0[3] + (k1[3] - k0[3]) * f - k[3]) <= tol)
+        if not ok:
+            out.append(keys[fin - 1])
+            ini = fin - 1
+        fin += 1
+    out.append(keys[-1])
+    return out
+
+
+def aligera(s: Ska) -> Ska:
+    """Quita claves redundantes: WT guarda una por fotograma y WoR, sin comprimir, ocuparia el doble. Las de camara se
+    dejan enteras."""
+    if not s.camera:
+        s.quats = {b: _aligera(k, TOL_ROT) for b, k in s.quats.items()}
+        s.trans = {b: _aligera(k, TOL_TRA) for b, k in s.trans.items()}
+        s.quat_frames = sum(map(len, s.quats.values()))     # la cabecera lleva el total de claves (en 16 bits)
+        s.trans_frames = sum(map(len, s.trans.values()))
+    return s
 
 
 def is_wor(d: bytes) -> bool:
