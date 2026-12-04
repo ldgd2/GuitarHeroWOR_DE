@@ -58,16 +58,22 @@ extern "C" REX_FUNC(sub_8242C3F8) {
     static std::set<std::string> seen;
     std::lock_guard lk(mx);
     if (seen.size() < 128 && seen.insert(path + "#" + std::to_string(err)).second) {
-      uint32_t size = 0, offset = 0;
+      uint32_t size = 0, offset = 0, handle = 0, event_h = 0, flags = 0;
       if (req) {
         size = REX_LOAD_U32(req + 576);
         offset = REX_LOAD_U32(req + 552);
+        handle = REX_LOAD_U32(req + 540);
+        event_h = REX_LOAD_U32(req + 560);
+        flags = REX_LOAD_U32(req + 564);
       }
       TRACE("[DiscRead] el motor iba a mostrar 'Disc Read Error' y cerrar el juego: '" << path << "' error="
                                                                                        << err << " (" << ErrorName(err)
                                                                                        << ") en " << t_stage
                                                                                        << " tamano=" << size
                                                                                        << " offset=" << offset
+                                                                                       << " handle=0x" << std::hex << handle
+                                                                                       << " event=0x" << event_h
+                                                                                       << " flags=0x" << flags << std::dec
                                                                                        << "; la lectura se da por fallida y el juego sigue");
     }
   }
