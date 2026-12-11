@@ -1,0 +1,33 @@
+# Guitar Hero 5. Es del mismo motor que Warriors of Rock: sus plantillas van enteras, completadas con lo que tocan los
+# scripts de WoR (fusion.py). Su aspecto, scripts y menus estan en juegos/guitar_hero_5/.
+nombre = "Guitar Hero 5"
+tema = "GH_5"
+prefijo = "gh5"
+hereda = "world_tour"
+reconocer = ["z_lhc", "z_subway", "z_cairo", "z_freakshow", "z_norway", "z_mexicocity"]
+
+[idiomas]
+entrada = ""
+lista = ""
+
+# el mechero y el cartel de "Loading". El juego no tiene consejos
+[carga]
+video = "movies/generic_load.bik.xen"
+texto_s = 0.3
+color = "[ 190 225 230 255 ]"
+pos = [470.0, 440.0]
+tam = [640.0, 120.0]
+escala = 0.8
+pos_pie = [960.0, 640.0]
+tam_pie = [260.0, 44.0]
+escala_pie = 0.5
+letra_pie = "fontgrid_title_a1"
+color_pie = "[ 190 225 230 255 ]"
+sombra = ""
+bucle = ""
+minimo_s = 2.0
+ajuste_pie = "fit_width = #0xd87251d6 fit_height = #0x044f94fb"
+declara = "int re_wt_loading_video = 0"
+al_empezar = "Change re_wt_loading_video = 0"
+al_poner = "Change re_wt_loading_video = 1"
+consejos = []

@@ -22,6 +22,8 @@ namespace fs = std::filesystem;
 namespace {
 constexpr int kFormat = 1;
 constexpr const char* kTemplateSong = "lasso";   // cancion del disco de la que se copian los campos sin traducir
+constexpr const char* kIconPak = "re_icons.pak.xen";
+constexpr const char* kListBuild = "3";          // lo mismo, para la lista de canciones
 constexpr const char* kBuild = "1";              // sube si cambia lo que se escribe en la cache
 // tambien en tools/wtde2wor/song_package.py
 const std::set<std::string> kGenres = {
@@ -256,17 +258,18 @@ std::u16string Hex8(uint32_t v) {
 
 struct QbPack {
   Bytes pak, pab;
+};
+struct QbIn {
   size_t index = 0;
-  QbFile list;
+  QbFile file;
 };
 
 uint32_t Row(const QbPack& q, size_t i, size_t field) { return Get32(&q.pak[i * 32 + 4 * field]); }
 
-QbPack OpenList(const fs::path& pak, const fs::path& pab) {
-  const uint32_t k_props = QbKey("gh6_songlist_props"), k_list = QbKey("gh6_songlist");
+// El .qb que define las dos globales
+QbIn FindQb(const QbPack& q, uint32_t k_props, uint32_t k_list) {
   uint8_t needle[4];
   Put32(needle, k_props);
-  QbPack q{DeChnk(ReadFile(pak)), DeChnk(ReadFile(pab)), 0, {}};
   for (size_t i = 0; (i + 1) * 32 <= q.pak.size() && Row(q, i, 0) != 0x2CB3EF3Bu; ++i) {
     const size_t off = Row(q, i, 1), size = Row(q, i, 2);
     if (off + size > q.pab.size()) throw std::runtime_error("qb.pab no corresponde a qb.pak");
@@ -278,9 +281,7 @@ QbPack OpenList(const fs::path& pak, const fs::path& pab) {
       const Bytes same = f.Build();
       // si no sale identico es que no se sabe escribir: mejor no tocarlo
       if (same.size() > size || !std::equal(same.begin(), same.end(), a)) continue;
-      q.index = i;
-      q.list = std::move(f);
-      return q;
+      return {i, std::move(f)};
     } catch (const std::runtime_error&) {
       // otro .qb que solo nombra la lista
     }
@@ -288,20 +289,79 @@ QbPack OpenList(const fs::path& pak, const fs::path& pab) {
   throw std::runtime_error("no se encuentra la lista de canciones en qb.pab");
 }
 
-// Pone la lista nueva en su sitio y corre lo que va detras (igual que build_customs.patch_qb_pab)
-void CloseList(QbPack& q) {
-  const Bytes data = q.list.Build();
-  const size_t off = Row(q, q.index, 1), end_old = off + Row(q, q.index, 2), end_new = off + data.size();
+// Pone el .qb nuevo en su sitio y corre lo que va detras (igual que build_customs.patch_qb_pab)
+void PutQb(QbPack& q, const QbIn& in) {
+  const Bytes data = in.file.Build();
+  const size_t off = Row(q, in.index, 1), end_old = off + Row(q, in.index, 2), end_new = off + data.size();
   const size_t delta = end_new > end_old ? (end_new - end_old + 0xFFF) & ~size_t(0xFFF) : 0;
   Bytes out(q.pab.begin(), q.pab.begin() + static_cast<ptrdiff_t>(off));
   out.insert(out.end(), data.begin(), data.end());
   out.resize(end_old + delta);
   out.insert(out.end(), q.pab.begin() + static_cast<ptrdiff_t>(end_old), q.pab.end());
   q.pab = std::move(out);
-  Put32(&q.pak[q.index * 32 + 8], static_cast<uint32_t>(data.size()));
+  Put32(&q.pak[in.index * 32 + 8], static_cast<uint32_t>(data.size()));
   for (size_t j = 0; (j + 1) * 32 <= q.pak.size() && Row(q, j, 0) != 0x2CB3EF3Bu; ++j)
-    if (j != q.index && Row(q, j, 1) >= end_old)
+    if (j != in.index && Row(q, j, 1) >= end_old)
       Put32(&q.pak[j * 32 + 4], static_cast<uint32_t>(Row(q, j, 1) + delta));
+}
+
+std::shared_ptr<QbValue> Scalar(uint32_t v) {
+  auto p = std::make_shared<QbValue>();
+  p->scalar = v;
+  return p;
+}
+
+// Las categorias de la lista son las fuentes de gh_songlist y get_song_source se queda con la primera que tenga la
+// cancion. Las canciones siguen en la lista de gh6 (la partida depende de ella): cada juego es una fuente mas, por
+// delante, sin lista propia y solo con los nombres de sus canciones.
+void AddGames(QbFile& f, std::vector<GameInfo>& games, const std::map<std::string, std::vector<std::string>>& songs,
+              std::vector<std::u16string>& lines) {
+  QbValue& list = *f.Find(QbKey("gh_songlist"))->value;
+  const auto source = [&](const std::string& crc) -> std::shared_ptr<QbValue> {
+    if (crc.empty()) return nullptr;
+    for (const auto& e : list.items)
+      if (const auto* m = e->Find(QbKey("crc")); m && m->value->scalar == QbKey(crc)) return e;
+    return nullptr;
+  };
+  const uint32_t none = QbKey("re_no_songs");
+  std::vector<std::shared_ptr<QbValue>> fresh;
+  for (const auto& g : games) {
+    const uint32_t icon = QbKey(g.png.empty() ? "icon_gh6" : IconName(g));
+    if (g.wor == "gh6") {                                    // las de este juego ya tienen su fuente: solo el icono
+      if (const auto e = source(g.wor); e && !g.png.empty())
+        for (auto& m : e->members) if (m.name == QbKey("icon")) m.value->scalar = icon;
+      continue;
+    }
+    const auto own = songs.find(g.id);
+    if (own == songs.end()) continue;
+    auto props = std::make_shared<QbValue>();
+    for (const auto& id : own->second) props->members.push_back({qb::kInt, QbKey(id), Scalar(1)});
+    const uint32_t k_props = QbKey("re_songs_" + g.id);
+    f.items.push_back({qb::kStruct, k_props, props});
+    auto e = std::make_shared<QbValue>();
+    e->members.push_back({qb::kKey, QbKey("list"), Scalar(none)});
+    e->members.push_back({qb::kKey, QbKey("props"), Scalar(k_props)});
+    bool titled = false;
+    if (const auto w = source(g.wor)) {
+      for (const char* n : {"frontend_desc", "frontend_desc_EU"}) {
+        if (const auto* m = w->Find(QbKey(n))) {
+          e->members.push_back({m->kind, m->name, m->value->Clone()});
+          titled = true;
+        }
+      }
+    }
+    if (!titled) {
+      const std::u16string t = Utf16("\\L" + Escape(g.name));
+      lines.push_back(Hex8(QsKey(t)) + u" \"" + t + u"\"");
+      e->members.push_back({qb::kQs, QbKey("frontend_desc"), Scalar(QsKey(t))});
+    }
+    e->members.push_back({qb::kKey, QbKey("crc"), Scalar(QbKey("re_" + g.id))});
+    e->members.push_back({qb::kKey, QbKey("icon"), Scalar(icon)});
+    e->members.push_back({qb::kInt, QbKey("encryption_type"), Scalar(6)});   // el de gh6
+    fresh.push_back(std::move(e));
+  }
+  f.items.push_back({qb::kArray, none, std::make_shared<QbValue>()});
+  list.items.insert(list.items.begin(), fresh.begin(), fresh.end());
 }
 
 void AddSong(QbFile& list, const SongPackage& s, std::vector<std::u16string>& lines) {
@@ -379,7 +439,8 @@ Bytes PatchTexts(const fs::path& file, const std::vector<std::u16string>& lines)
 std::map<std::string, fs::path> RegisterSongs(const std::vector<SongPackage>& songs,
                                               const std::map<std::string, fs::path>& base, const fs::path& cache,
                                               const fs::path& order_file,
-                                              const std::function<void(size_t)>& before_write, const Log& log) {
+                                              const std::function<void(size_t)>& before_write, const Log& log,
+                                              const fs::path& icons, const DecodePng& decode) {
   // Orden fijo: el de la primera vez que se vio cada cancion. Las nuevas, siempre al final.
   std::vector<std::string> order;
   {
@@ -400,8 +461,9 @@ std::map<std::string, fs::path> RegisterSongs(const std::vector<SongPackage>& so
     }
   }
 
-  std::string stamp = std::string(kBuild) + "\n";
+  std::string stamp = std::string(kListBuild) + "\n";
   for (const auto& [n, p] : base) stamp += Stamp(p);
+  if (!icons.empty()) for (const auto& p : Sorted(icons)) stamp += Stamp(p);
   for (const auto& id : order) {
     const auto it = by_id.find(id);
     if (it == by_id.end()) continue;
@@ -415,6 +477,7 @@ std::map<std::string, fs::path> RegisterSongs(const std::vector<SongPackage>& so
   const std::string old = ReadText(mark);
   std::map<std::string, fs::path> out;
   for (const auto& [n, p] : base) out[n] = cache / n;
+  out[kIconPak] = cache / kIconPak;
   if (old == stamp + "nada\n") return {};
   if (old == stamp + "hecha\n" && std::all_of(out.begin(), out.end(), [](const auto& f) {
         std::error_code ec;
@@ -422,16 +485,28 @@ std::map<std::string, fs::path> RegisterSongs(const std::vector<SongPackage>& so
       }))
     return out;
 
-  QbPack q = OpenList(base.at("qb.pak.xen"), base.at("qb.pab.xen"));
+  QbPack q{DeChnk(ReadFile(base.at("qb.pak.xen"))), DeChnk(ReadFile(base.at("qb.pab.xen")))};
+  QbIn list = FindQb(q, QbKey("gh6_songlist_props"), QbKey("gh6_songlist"));
   std::set<uint32_t> have;
-  for (const auto& v : q.list.Find(QbKey("gh6_songlist"))->value->items) have.insert(v->scalar);
+  for (const auto& v : list.file.Find(QbKey("gh6_songlist"))->value->items) have.insert(v->scalar);
   std::vector<std::u16string> lines;
   std::string added;
   size_t count = 0;
+  std::vector<GameInfo> games;
+  try {
+    games = ReadGames(icons);
+  } catch (const std::exception& e) {
+    log(std::string("icon/juegos.toml no se entiende: ") + e.what());
+    games = ReadGames({});
+  }
+  std::map<std::string, std::vector<std::string>> by_game;
   for (const auto& id : order) {
     const auto it = by_id.find(id);
-    if (it == by_id.end() || !have.insert(QbKey(id)).second) continue;
-    AddSong(q.list, *it->second, lines);
+    if (it == by_id.end()) continue;
+    // tambien las que ya estan en la lista del juego (instaladas antes de que hubiera carpetas)
+    by_game[FindGame(games, it->second->game, icons).id].push_back(id);
+    if (!have.insert(QbKey(id)).second) continue;
+    AddSong(list.file, *it->second, lines);
     added += id + "\n";
     ++count;
   }
@@ -441,14 +516,33 @@ std::map<std::string, fs::path> RegisterSongs(const std::vector<SongPackage>& so
   const fs::path prev = cache / "anadidas.txt";
   // la partida depende de la lista: copiarla tambien si se quitan canciones que se habian anadido
   if (ReadText(prev) != added) before_write(count);
-  if (!count) {
+  if (by_game.empty()) {
     if (fresh) WriteText(order_file, order_text);
     WriteText(prev, added);
     WriteText(mark, stamp + "nada\n");
-    log("las " + std::to_string(by_id.size()) + " canciones ya estaban en la lista");
+    log("no hay canciones que anadir a la lista");
     return {};
   }
-  CloseList(q);
+  PutQb(q, list);
+  // los iconos no son imprescindibles: si algo falla, la lista queda como la del juego
+  Bytes pak = decode ? BuildIconPak(games, decode, log) : Bytes{};
+  if (pak.empty()) for (auto& g : games) g.png.clear();
+  try {
+    QbIn src = FindQb(q, QbKey("gh_songlist"), QbKey("download_songlist_props"));
+    const size_t had = lines.size();
+    AddGames(src.file, games, by_game, lines);
+    src.file.items.push_back({qb::kInt, QbKey("re_icons_pak"), Scalar(pak.empty() ? 0 : 1)});
+    try {
+      PutQb(q, src);
+    } catch (...) {
+      lines.resize(had);
+      throw;
+    }
+  } catch (const std::exception& e) {
+    log(std::string("sin categorias por juego: ") + e.what());
+  }
+  if (pak.empty()) pak = Pak{}.Build();
+  WriteFile(out.at(kIconPak), pak);
   WriteFile(out.at("qb.pak.xen"), Chnk(q.pak));
   WriteFile(out.at("qb.pab.xen"), Chnk(q.pab));
   for (const auto& [n, p] : base)

@@ -318,3 +318,31 @@ extern "C" REX_FUNC(sub_8245DC90) {
   ctx.r31.u64 = r31;
   ctx.lr = lr;
 }
+
+// Luces del escenario que parpadeaban: en fotogramas sueltos (hasta 1 de cada 3 segun el momento de la cancion) el
+// escenario se quedaba sin sombras y con otra luz.
+// Al acabar un fotograma el motor manda ordenar cada lista de objetos a los hilos de trabajos (sub_826470C8: vacia la
+// lista, la ordena y la vuelve a enlazar) y apunta el trabajo en lista+48. Todo el que lee una lista espera antes a
+// ese trabajo con sub_82646FE0; todos menos sub_82648B08, que reparte por luz los objetos que dan sombra. Si el
+// trabajo no habia terminado encontraba la lista vacia, creia que ninguna luz tenia nada que sombrear y apagaba sus
+// sombras en ese fotograma. En la consola casi siempre llegaba a tiempo. Aqui se espera tambien ahi.
+extern "C" void sub_82553468(PPCContext& __restrict ctx, uint8_t* base);   // lista n de la vista que se dibuja
+extern "C" void sub_825534B0(PPCContext& __restrict ctx, uint8_t* base);   // lista n de la vista principal (o 0)
+extern "C" void sub_82646FE0(PPCContext& __restrict ctx, uint8_t* base);   // esperar a que la lista este ordenada
+extern "C" void __imp__sub_82648B08(PPCContext& __restrict ctx, uint8_t* base);
+extern "C" REX_FUNC(sub_82648B08) {
+  constexpr uint32_t kRenderer = 0x82A81CF8;
+  const uint64_t lr = ctx.lr, r3 = ctx.r3.u64;
+  const auto wait = [&](PPCFunc* list, uint32_t n) {
+    ctx.r3.u64 = kRenderer;
+    ctx.r4.u64 = n;
+    list(ctx, base);
+    if (ctx.r3.u32) sub_82646FE0(ctx, base);
+  };
+  wait(sub_82553468, 14);   // sombras de contacto
+  wait(sub_82553468, 19);   // mapa de sombras
+  wait(sub_825534B0, 13);   // haces de luz
+  ctx.r3.u64 = r3;
+  ctx.lr = lr;
+  __imp__sub_82648B08(ctx, base);
+}

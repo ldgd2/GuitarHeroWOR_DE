@@ -27,7 +27,8 @@ echo    - songs\      (Canciones: una carpeta por cancion)
 echo    - venues\     (Escenarios)
 echo ========================================================
 echo [ModLoader] Verificando e importando mods automaticamente...
-python "%~dp0tools\universal_mod_converter.py" --auto
+set "PYTHONPATH=%~dp0tools\gh_suite"
+python -m gh_suite.converting.cli.universal_mod_converter --auto
 echo ========================================================
 echo [Consola] Monitoreando logs paso a paso en tiempo real...
 echo ========================================================

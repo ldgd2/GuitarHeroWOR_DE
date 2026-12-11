@@ -26,9 +26,15 @@ cbuffer Fx : register(b0) {
   float4 g_pel;       // particulas el: humo, lluvia, nieve, confeti
   float4 g_pel2;      // chispas el, -, -, -
   float4 g_tex;       // fraccion de la textura que ocupa la imagen (x, y): el RT del Xenos es mas grande (pitch EDRAM)
+  float4 g_lutp;      // LUT de color del estilo visual (mods/shaders): intensidad, tamano (n), grano fino de los looks,
+                      // version del formato (88: el exe manda g_ink*; si no coincide, 74..87 no se usan)
+  float4 g_ink;       // inkblotch (Metallica / Smash Hits): intensidad, segundos entre cambios, rayas, manchas
+  float4 g_inks;      // color de las rayas (rgba)
+  float4 g_inkb;      // color de las manchas (rgba)
 };
 
 Texture2D<float4> g_img : register(t0);
+Texture3D<float4> g_lut : register(t1);   // LUT 3D del estilo visual (x = rojo, y = verde, z = azul)
 SamplerState g_lin : register(s0);
 SamplerState g_pt : register(s1);
 
@@ -124,6 +130,11 @@ float4 PSMain(VOut i) : SV_Target {
   float3 lin = col;
   col = float3(dot(g_m0.xyz, lin), dot(g_m1.xyz, lin), dot(g_m2.xyz, lin)) + float3(g_m0.w, g_m1.w, g_m2.w);
   col = saturate(col);
+  // LUT de color del estilo visual (el tonemap del juego elegido; el de WoR queda apagado)
+  if (g_lutp.x > 0) {
+    float n = max(g_lutp.y, 2);
+    col = lerp(col, g_lut.SampleLevel(g_lin, col * ((n - 1) / n) + 0.5 / n, 0).rgb, saturate(g_lutp.x));
+  }
   col = SongImage(col, uv);
   // bloom (resplandor)
   if (g_blur.z > 0) {
@@ -183,6 +194,33 @@ float4 PSMain(VOut i) : SV_Target {
     float f = floor(T * 24), dens = 500 * s * s / (W * H);
     if (hash(cell.x * 0.731 + cell.y * 0.137, f + 0.31) < dens)
       col = lerp(col, hash(cell.x + cell.y * 3.1, f + 0.7) > 0.5 ? 1 : 0, 0.35 * g_misc.w);
+  }
+  bool v88 = g_lutp.w == 88;   // exe antiguo con este shader: sin grano fino ni inkblotch (leerian basura)
+  if (v88 && g_lutp.z > 0) {   // grano fino de los looks (mods/postfx): ruido de luminancia por pixel, poca amplitud
+    float s = max(1, H / 720);
+    float2 cell = floor(p / s);
+    col *= 1 + (hash(cell.x * 0.731 + cell.y * 0.137, floor(T * 24) + 0.31) - 0.5) * 0.12 * saturate(g_lutp.z);
+  }
+  if (v88 && g_ink.x > 0) {   // inkblotch: rayas y manchas de pelicula vieja que cambian cada g_ink.y segundos
+    float per = floor(T / max(0.02, g_ink.y));
+    [loop] for (int j = 0; j < 8; ++j) {   // rayas casi verticales, finas, de largo variable
+      if (j >= g_ink.z) break;
+      float h0 = hash(j * 3.7 + 1, per);
+      if (h0 < 0.35) continue;   // no todas salen en cada cambio
+      float x0 = hash(j * 5.3 + 2, per) * W, y0 = hash(j * 2.1 + 4, per) * H * 0.5;
+      float y1 = y0 + H * (0.4 + 0.6 * hash(j * 7.7 + 5, per));
+      float wpx = max(1, H / 1080 * (1 + 2 * hash(j * 1.9 + 3, per)));
+      float d = abs(p.x - x0 - (p.y - y0) * 0.03 * (hash(j + 6.1, per) - 0.5));
+      if (d < wpx && p.y > y0 && p.y < y1) col = lerp(col, g_inks.rgb, saturate(0.5 * g_inks.a * g_ink.x * (0.4 + 0.6 * h0)));
+    }
+    [loop] for (int k2 = 0; k2 < 6; ++k2) {   // manchas de borde irregular
+      if (k2 >= g_ink.w) break;
+      float2 cp = float2(hash(k2 * 4.1 + 7, per), hash(k2 * 6.3 + 8, per)) * float2(W, H);
+      float r = H * (0.004 + 0.016 * hash(k2 * 2.9 + 9, per));
+      float2 dv = p - cp;
+      float dd = length(dv) / r * (1 + 0.25 * sin(atan2(dv.y, dv.x) * 5 + hash(k2 + 0.5, per) * 6.2832));
+      col = lerp(col, g_inkb.rgb, saturate(g_inkb.a * 1.5 * g_ink.x) * saturate((1 - dd) * 3));
+    }
   }
   if (g_misc2.y > 0) {   // latido
     float pp = max(0, 1 - fr(T * 1.2) * 4), D = sqrt(W * W + H * H);

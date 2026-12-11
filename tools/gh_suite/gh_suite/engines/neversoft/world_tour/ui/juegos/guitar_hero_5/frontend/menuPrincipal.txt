@@ -1,0 +1,56 @@
+# Menu principal de Guitar Hero 5: las mismas opciones y orden, llevadas a las pantallas de Warriors of Rock.
+# ayuda = la frase de debajo de la lista. Aqui no hacen falta posiciones, letra ni colores (wt_ui.q).
+# Formato: tools/wt_ui/frontend.py. Cambios: abre el juego con run_game.bat.
+
+[pantalla]
+nombre        = mainmenu
+
+[opcion]
+texto    = qs 0xfabdce2b        # PARTIDA RAPIDA
+ayuda    = "PLAY SONGS, SAVE SCORES AND CLIMB THE RANKS." | "TOCA CANCIONES, GUARDA PUNTUACIONES Y SUBE EN LAS LISTAS." | "JOUE DES CHANSONS, SAUVEGARDE TES SCORES ET GRIMPE AU CLASSEMENT !" | "SONGS SPIELEN, PUNKTE SPEICHERN UND IM RANG AUFSTEIGEN." | "ESEGUI BRANI, SALVA PUNTEGGI E SCALA LE CLASSIFICHE."
+elegir   = main_menu_select_band_lobby lobby_mode = quickplay
+
+[opcion]
+texto    = qs 0xde7ec8b3        # CARRERA -> modo Mision de WoR
+ayuda    = "EARN STARS AND TRAVEL THE GLOBE!" | "¡GANA ESTRELLAS Y VIAJA POR EL MUNDO!" | "GAGNE DES ÉTOILES ET FAIS LE TOUR DU MONDE !" | "VERDIENE STERNE UND REISE UM DIE WELT!" | "OTTIENI STELLE E VIAGGIA PER IL MONDO!"
+elegir   = main_menu_select_career lobby_mode = career
+
+[opcion]
+texto    = qs 0xa8e9637f        # TIENDA DE MUSICA
+ayuda    = "COME INSIDE TO DOWNLOAD SOME NEW MUSIC." | "ENTRA PARA DESCARGAR MÚSICA NUEVA." | "VIENS TÉLÉCHARGER DE NOUVELLES CHANSONS !" | "HIER KANNST DU NEUE MUSIK HERUNTERLADEN." | "ENTRA E SCARICA NUOVA MUSICA."
+elegir   = main_menu_select_music_store
+
+[opcion]
+texto    = "GHStudio"
+ayuda    = "EXPLORE GHTunes, GHJam AND GHMix." | "EXPLORA GHTunes, GHJam Y GHMix." | "EXPLORE GHTunes, GHJam ET GHMix." | "ERKUNDE GHTunes, GHJam UND GHMix." | "ESPLORA GHTunes, GHJam E GHMix."
+elegir   = music_central_select_music_studio
+
+[opcion]
+texto    = qs 0x976cf9e7        # OPCIONES
+ayuda    = "IMPORT SONGS AND MODIFY YOUR GAME SETTINGS." | "IMPORTA CANCIONES Y MODIFICA TUS AJUSTES DEL JUEGO." | "IMPORTE DES CHANSONS ET MODIFIE TES PARAMÈTRES DE JEU." | "SONGS IMPORTIEREN UND SPIELEINSTELLUNGEN ÄNDERN" | "IMPORTA BRANI E MODIFICA LE IMPOSTAZIONI DI GIOCO."
+elegir   = main_menu_select_options
+
+[opcion]
+texto    = qs 0xa1ae7e56        # MARCADORES
+ayuda    = "CHECK OUT HOW YOU RANK IN THE ROCK ARENA." | "REVISA TU CLASIFICACIÓN EN EL ESTADIO." | "VÉRIFIE TON CLASSEMENT DANS LE MONDE DU ROCK." | "SCHAU NACH, WELCHEN RANG DU IN DER ROCK-ARENA HAST." | "GUARDA LA TUA POSIZIONE NELL'ARENA DEL ROCK."
+elegir   = main_menu_select_leaderboards
+
+[opcion]
+texto    = "ROCK STAR CREATOR" | "CREADOR DE ROCKEROS" | "CRÉATEUR DE ROCK STAR" | "ROCKSTAR-FABRIK" | "CREA LA TUA ROCKSTAR"
+ayuda    = "CREATE YOUR VERY OWN DIGITAL ROCK GOD." | "CREA TU PROPIA DIVINIDAD ROCKERA DIGITAL." | "CRÉE TON PROPRE DIEU DU ROCK VIRTUEL !" | "ERSTELLE DEINEN EIGENEN DIGITALEN ROCK-GOTT." | "CREA IL TUO DIO DEL ROCK DIGITALE."
+elegir   = main_menu_select_cas
+
+[opcion]
+texto    = qs 0xd093953b        # LECCIONES
+ayuda    = "LEARN THE ROPES OF GUITAR HERO 5." | "APRENDE LAS REGLAS BÁSICAS DE GUITAR HERO 5." | "DÉCOUVRE TOUTES LES FICELLES DE GUITAR HERO 5 !" | "LERNE DIE GRUNDLAGEN VON GUITAR HERO 5." | "IMPARA I RUDIMENTI DI GUITAR HERO 5."
+elegir   = main_menu_select_training
+
+[opcion]
+texto    = qs 0x6e63fe63        # COMPETITIVO
+ayuda    = "TAKE ON YOUR FRIENDS IN THE ULTIMATE ROCKFEST." | "ENFRÉNTATE A TUS AMIGOS EN EL ROCKFEST DEFINITIVO." | "AVEC ROCKFEST, AFFRONTE TES AMIS DANS UN BOEUF DE FOLIE !" | "TRITT MIT DEINEN FREUNDEN BEIM ULTIMATIVEN ROCKFEST AN." | "AFFRONTA I TUOI AMICI NEL ROCKFEST DEFINITIVO."
+elegir   = main_menu_select_band_lobby lobby_mode = vs
+
+[opcion]
+texto    = "DEBUG MENU"
+elegir   = main_menu_select_debug
+solo_debug = si

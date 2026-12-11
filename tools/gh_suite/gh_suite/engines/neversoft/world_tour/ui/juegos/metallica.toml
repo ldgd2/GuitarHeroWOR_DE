@@ -1,0 +1,97 @@
+# Guitar Hero: Metallica. Mismo motor que World Tour, con su propio dibujo (juegos/metallica/estilo.py): hormigon, la
+# calavera, los rayos, la estrella ninja. Probado con sus archivos (port_gh_ui.py --inventario).
+#
+# No tiene con el mismo nombre: menu_pause_bg, menu_pause_bg_overlay, menu_pause_frame_banner, new_bio_bg,
+# setlist_B_list_divider_R, song_complete_leather_shape, song_complete_title. Su z_soundcheck es su sala de banda (no tiene
+# las pantallas del escenario donde World Tour dibuja los menus): el menu es plano, como en el juego.
+nombre = "Guitar Hero: Metallica"
+tema = "GH_Metallica"
+prefijo = "ghm"
+hereda = "world_tour"
+reconocer = ["z_forum", "z_donnington", "z_tushino", "z_stone", "z_icecave", "z_meadowlands", "z_justice"]
+
+# nombre de World Tour = nombre en este juego (o varios, por orden de preferencia)
+[nombres]
+# fontgrid_text_a6, a8, a3 y title_a1 son suyas (con ene y acentos); estas dos son copias de las de World Tour
+fontgrid_text_a6_fire = ["fontgrid_text_a6"]
+fontgrid_text_A11_Large = ["fontgrid_title_a1"]         # sus titulos (SOBRESCRITO, DIFICULTAD)
+# imagenes de World Tour que no tiene con ese nombre: la suya que hace lo mismo
+menu_pause_bg = ["center"]                              # el centro de la estrella ninja de su pausa
+menu_pause_bg_overlay = ["center"]
+menu_pause_frame_banner = ["Menu_Player_banner"]
+new_bio_bg = ["new_bio_textbg"]
+setlist_B_list_divider_R = ["setlist_B_list_hilite_R"]
+song_complete_leather_shape = ["setlist_B_info_BG2"]
+song_complete_title = ["setlist_B_info_BG2"]
+
+# sus consejos de carga (loading_screen_tips de scripts/guitar/menu/loading_screen.qb)
+[carga]
+consejos = ["713ae349", "55128c42", "1b249d67", "50f3ec61", "9ad8451e", "2b5609ae", "3b41774c", "1b1be91b", "c2870c9f",
+            "d56dca0d", "aba1c872", "eac388b2", "3ae22a18", "4b04862b", "95c81309", "8a63941b"]
+
+# animacion al ganar la cancion (wt_victoria.q): manos (World Tour), alas (Smash Hits), brazo (Metallica)
+[victoria]
+estilo = "brazo"
+
+# Colores. Menus (wt_front.q): los de create_main_menu y default_menu_focus_color, negro sobre el hormigon y la elegida
+# blanca sobre su garabato granate (highlight_scribble_01, rgba de main_menu_layout). Avisos, pausa y 'no superada': gris
+# sobre su panel negro. Menu de una cancion: oscuro sobre su papel blanco, la elegida granate.
+[colores]
+menu = "[ 0 0 0 255 ]"
+menu_foco = "[ 255 255 255 255 ]"
+garabato = "[ 149 48 48 255 ]"
+titulo = "[ 149 48 48 255 ]"
+fila = "[ 170 170 170 255 ]"
+fila_no = "[ 90 90 90 255 ]"
+fila_oscura = "[ 170 170 170 255 ]"
+foco = "[ 255 255 255 255 ]"
+opcion = "[ 40 40 40 255 ]"
+opcion_foco = "[ 149 48 48 255 ]"
+sala = "[ 0 0 0 255 ]"
+
+# su sala es su z_soundcheck; no tiene las particulas de la niebla de World Tour
+[escenario]
+zona = "z_soundcheck"
+hueco = "Z_Screenshot"
+particulas = []
+plantillas = []
+
+# Sala de banda: sus band_play_menu (papel con estandarte) abajo y la banda encima, en su z_soundcheck
+[sala]
+filas = 4
+frente = [-0.573571, 0.0, -0.819161]
+al_crear = ""
+al_actualizar = "re_wt_lobby_column submenu_index = <submenu_index> count = <array_size>"
+letra = "fontgrid_text_a8"
+letra_foco = "fontgrid_text_a8"
+color_foco = "[ 149 48 48 255 ]"
+
+# ui_band_hub_camera de su scripts/guitar/menu
+[camaras.sala]
+pos = [18.422, 1.21074, -2.88799]
+giro = [0.039367, 0.293283, -0.012086]
+
+# Lista: su Setlist_B (hormigon, la serpiente, su barra). La fila elegida es su Setlist_B_info_desc.
+[lista]
+fila = '\L%t - %a'
+fila_ano = '\L%t - %a, %y'
+foco = '\L%t - %a'
+foco_ano = '\L%t - %a, %y'
+alto_foco = 120
+foco_props = ""
+fondo = ""
+al_crear = ""
+
+# Options > Controls de re-wor (templates/plano/wt_controles.q): panel oscuro con su color de acento
+[controles]
+fondo = "[ 10 10 10 255 ]"
+fondo_alpha = "0.88"
+acento = "[ 190 55 50 255 ]"
+panel = "[ 36 34 32 255 ]"
+texto = "[ 235 235 235 255 ]"
+texto2 = "[ 170 170 170 255 ]"
+gris = "[ 150 150 150 255 ]"
+foco_texto = "[ 255 255 255 255 ]"
+foco_sub = "[ 235 220 220 255 ]"
+letra_titulo = "fontgrid_text_A11_Large"
+letra = "fontgrid_text_a8"

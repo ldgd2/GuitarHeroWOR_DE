@@ -22,6 +22,7 @@
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <set>
 #include <sstream>
@@ -36,6 +37,8 @@
 #include "core/crash_handler.hpp"
 #include "de/de_config.hpp"
 #include "de/edfx.hpp"
+#include "de/postfx_looks.hpp"
+#include "de/shader_packs.hpp"
 #include "mods/song_packages.hpp"
 
 namespace re_wor::de::sandbox {
@@ -43,7 +46,7 @@ namespace {
 
 using Clock = std::chrono::steady_clock;
 namespace fs = std::filesystem;
-constexpr int kConsts = 72;   // 18 float4 (ver cbuffer Fx en sandbox.hlsl)
+constexpr int kConsts = 88;   // 22 float4 (ver cbuffer Fx en sandbox.hlsl)
 constexpr uint32_t kParticles = 640;
 
 rex::graphics::DrawHooks* g_hooks = nullptr;
@@ -56,6 +59,11 @@ std::array<float, kConsts> g_logic_consts{};   // ultimo calculo del hilo logico
 std::atomic<bool> g_logic_any{false};           // hay algo que dibujar (lock-free para el hilo de GPU)
 std::atomic<int> g_particle_level{0};          // cache de Get().graphics.particles para evitar mutex en GPU
 std::string g_src_pending;                      // HLSL nuevo leido del disco
+struct LutFrame {   // LUT que ve la GPU (la del estilo, la de un momento o una mezcla durante el fundido)
+  std::shared_ptr<const std::vector<uint8_t>> data;
+  uint32_t n = 0, version = 0;
+};
+LutFrame g_logic_lut;
 bool g_src_dirty = false;
 
 std::atomic<int64_t> g_last_pass_ms{0};         // ultima pasada hecha (ms de Clock)
@@ -74,6 +82,7 @@ fs::path ExeDir() {
 
 // ---------------------------------------------------------------- hilo de la GPU
 std::array<float, kConsts> g_gpu_consts{};
+LutFrame g_gpu_lut;   // vivo mientras el SDK lee su LUT
 std::string g_src_live;
 uint32_t g_src_version = 0;
 
@@ -92,6 +101,7 @@ int g_passes_frame = 0;
 void AdoptLogicState() {
   std::lock_guard<std::mutex> lk(g_mx);
   g_gpu_consts = g_logic_consts;
+  g_gpu_lut = g_logic_lut;
   if (g_src_dirty) {
     g_src_dirty = false;
     g_src_live = g_src_pending;
@@ -124,6 +134,15 @@ uint32_t OnResolve(const rex::graphics::ResolveHookInfo& r) {
   g_hooks->hlsl_version = g_src_version;
   g_hooks->constants = g_gpu_consts.data();
   g_hooks->constant_count = kConsts;
+  if (g_gpu_lut.data && g_gpu_lut.n) {
+    g_hooks->lut = g_gpu_lut.data->data();
+    g_hooks->lut_size = g_gpu_lut.n;
+    g_hooks->lut_version = g_gpu_lut.version;
+  } else {
+    g_hooks->lut = nullptr;
+    g_hooks->lut_size = 0;
+    g_hooks->lut_version = 0;
+  }
   // Solo activar la pasada instanciada de particulas en GPU si algun efecto esta en marcha
   const bool has_particles = (g_gpu_consts[52] > 0.f || g_gpu_consts[53] > 0.f ||
                               g_gpu_consts[54] > 0.f || g_gpu_consts[55] > 0.f ||
@@ -291,15 +310,12 @@ bool Compose(const std::vector<edfx::FxState>& list, float T, std::array<float, 
 
   // ---- look del jugador (pestana Graficos): va primero, los efectos del editor se aplican encima ----
   GraphicsConfig U = Get().graphics;
-  if (!U.post_fx) U.bloom = U.glow = U.blur = U.brightness = U.contrast = U.saturation = U.vignette = U.grain = 0;
+  if (!U.post_fx) U.bloom = U.glow = U.blur = 0;
   if (U.LookActive()) any = true;
 
   // ---- cadena de filtros (mismo orden que `filt` en fx.js) ----
   Aff A;
   float blur2 = 0;
-  if (U.brightness != 0) A.Bright(std::pow(2.f, .7f * U.brightness));
-  if (U.contrast != 0) A.Contrast(1 + .5f * U.contrast);
-  if (U.saturation != 0) A.Sat(1 + U.saturation);
   if (U.blur > 0) { const float b = 1.5f * U.blur; blur2 += b * b; }
   if (has("bw")) { A.Gray(g("bw")); A.Contrast(1 + P("bw", "contrast", .15f) * g("bw")); any = true; }
   if (has("exposure")) { A.Bright(std::pow(2.f, P("exposure", "stops", .6f) * g("exposure"))); any = true; }
@@ -341,6 +357,50 @@ bool Compose(const std::vector<edfx::FxState>& list, float T, std::array<float, 
     any = true;
   }
   if (has("focus")) { const float b = 1.2f * g("focus") * P("focus", "strength", 1); blur2 += b * b; }
+  // ---- looks de otros juegos (mods/postfx): de la cancion (.edfx o scripts TOD_Proxim_Apply_*) o del estilo ----
+  // El de la cancion sustituye al del estilo (en Smash Hits un perfil Metal_* sustituye al de por defecto).
+  float lk_bloom = 0, lk_grain = 0, lk_vig = 0, lk_vin = 0, lk_vout = 0, lk_vcol[3] = {0, 0, 0};
+  const postfx::Look* lk_ink = nullptr;
+  float lk_ink_k = 0;
+  {
+    const auto all = postfx::All();
+    std::vector<std::pair<const postfx::Look*, float>> use;
+    float song_k = 0;
+    for (const auto& f : list)
+      if (const auto* L = postfx::Find(*all, f.type)) { use.emplace_back(L, f.k); song_k = std::max(song_k, f.k); }
+    if (const auto* L = postfx::FindProfile(*all, postfx::ScriptProfile())) { use.emplace_back(L, 1.f); song_k = 1; }
+    if (const auto st = shader_packs::Current(); !st->look.empty() && song_k < 1)
+      if (const auto* L = postfx::Find(*all, st->look)) use.emplace_back(L, 1 - song_k);
+    for (const auto& [L, k] : use) {
+      if (k <= 0) continue;
+      any = true;
+      if (L->bright_sat) {   // mezclador, saturacion, contraste (puede ser negativo: invierte) y brillo
+        Aff B;
+        B.Then(L->mix);
+        B.Sat(L->saturation);
+        const float cc = L->contrast;
+        const float cn[3][3] = {{cc, 0, 0}, {0, cc, 0}, {0, 0, cc}};
+        const float co[3] = {0.5f - 0.5f * cc, 0.5f - 0.5f * cc, 0.5f - 0.5f * cc};
+        B.Then(cn, co);
+        B.Bright(L->brightness);
+        float m[3][3], o[3];
+        for (int i = 0; i < 3; ++i) {
+          for (int j = 0; j < 3; ++j) m[i][j] = (i == j ? 1.f : 0.f) + (B.m[i][j] - (i == j ? 1.f : 0.f)) * k;
+          o[i] = B.o[i] * k;
+        }
+        A.Then(m, o);
+      }
+      lk_bloom = std::max(lk_bloom, L->bloom * k);
+      lk_grain = std::max(lk_grain, L->grain * k);
+      if (L->vig_alpha * k > lk_vig) {   // radios del juego (esquina ~1.41) a % de la elipse del sandbox (esquina 100)
+        lk_vig = L->vig_alpha * k;
+        lk_vin = L->vig_inner * 70.71f;
+        lk_vout = L->vig_outer * 70.71f;
+        for (int i = 0; i < 3; ++i) lk_vcol[i] = L->vig_color[i];
+      }
+      if (L->ink && k > lk_ink_k) { lk_ink = L; lk_ink_k = k; }
+    }
+  }
   for (int i = 0; i < 3; ++i) { for (int j = 0; j < 3; ++j) c[4 + 4 * i + j] = A.m[i][j]; c[4 + 4 * i + 3] = A.o[i]; }
   c[16] = mark(std::sqrt(blur2));
   c[17] = mark(g("chroma"));
@@ -362,7 +422,7 @@ bool Compose(const std::vector<edfx::FxState>& list, float T, std::array<float, 
   const float vsize = has("vignette") ? P("vignette", "size", .5f) : .5f, vsoft = has("vignette") ? P("vignette", "soft", .5f) : .5f;
   const float dg = g("danger") * (.6f + .4f * std::sin(T * 6));
   const float inner = std::max(5.f, 70 - 60 * vsize), outer = std::min(160.f, inner + 20 + 60 * vsoft);
-  c[20] = mark(std::max({vig, dg, .8f * U.vignette})); c[21] = inner; c[22] = outer; c[23] = dg > 0 ? 1.f : 0.f;
+  c[20] = mark(std::max(vig, dg)); c[21] = inner; c[22] = outer; c[23] = dg > 0 ? 1.f : 0.f;
   if (has("vignette")) { c[24] = Srgb(P("vignette", "colr", 0)); c[25] = Srgb(P("vignette", "colg", 0)); c[26] = Srgb(P("vignette", "colb", 0)); }
   // franjas de cine
   if (has("letterbox")) {
@@ -395,7 +455,7 @@ bool Compose(const std::vector<edfx::FxState>& list, float T, std::array<float, 
   if (has("fadein")) fade = std::max(fade, g("fadein") * (1 - std::min(1.f, el("fadein") / .8f)));
   if (has("fadeout")) fade = std::max(fade, g("fadeout") * (1 - std::min(1.f, left("fadeout") / .8f)));
   c[36] = mark(fade);
-  c[37] = mark(g("rainbow")); c[38] = mark(g("scanlines")); c[39] = mark(std::max(g("grain"), .6f * U.grain));
+  c[37] = mark(g("rainbow")); c[38] = mark(g("scanlines")); c[39] = mark(g("grain"));
   c[40] = mark(g("vhs")); c[41] = mark(g("heartbeat")); c[42] = mark(g("spotlight")); c[43] = mark(g("iris"));
   if (has("iris")) c[44] = Smooth(std::min({1.f, el("iris") / .6f, left("iris") / .6f}));
   c[45] = mark(g("lightning")); c[46] = has("lightning") ? el("lightning") : 0;
@@ -420,6 +480,22 @@ bool Compose(const std::vector<edfx::FxState>& list, float T, std::array<float, 
     if (i < 4 && has(pk[i])) c[60 + i] = el(pk[i]);
   }
   if (has("sparks")) c[64] = el("sparks");
+  // looks de otros juegos: resplandor, vineta, grano y rayas/manchas de pelicula (inkblotch)
+  if (lk_bloom > c[18]) { c[18] = lk_bloom; c[19] = .7f; }
+  if (lk_vig > c[20]) {
+    c[20] = lk_vig; c[21] = lk_vin; c[22] = std::max(lk_vin + 1, lk_vout); c[23] = 0;
+    c[24] = lk_vcol[0]; c[25] = lk_vcol[1]; c[26] = lk_vcol[2];
+  }
+  // grano de los looks: ruido fino por pixel, como el noise2 del juego (no los puntos sueltos del "grain" del editor,
+  // que con estas intensidades parecian estrellas y tapaban la vista)
+  c[74] = mark(lk_grain);
+  if (lk_ink) {
+    c[76] = lk_ink_k; c[77] = lk_ink->ink_interval; c[78] = lk_ink->ink_scratches; c[79] = lk_ink->ink_blotches;
+    for (int i = 0; i < 4; ++i) { c[80 + i] = lk_ink->scratch[i]; c[84 + i] = lk_ink->blotch[i]; }
+  }
+  // version del formato de constantes: el shader se recarga en caliente desde re-wor/sandbox, asi que puede ir por
+  // delante del exe. Lo que lee de 74..87 solo lo usa si esta marca coincide (si no, serian valores basura).
+  c[75] = static_cast<float>(kConsts);
   c[2] = T;
   c[3] = static_cast<float>(kParticles);
   return any;
@@ -495,6 +571,63 @@ void CheckShaderFile() {
   g_src_dirty = true;
 }
 
+// LUT del estilo para este frame: la del momento del lightshow (shaders.toml [momentos]) o la base, con fundido
+LutFrame TickStyleLut() {
+  static std::shared_ptr<const shader_packs::Style> style;
+  static const std::vector<uint8_t>* target = nullptr;
+  static std::vector<uint8_t> from;
+  static Clock::time_point t0;
+  static LutFrame cur;
+  static uint32_t version = 0x100000;
+  static uint32_t logged_mood = 0;
+  auto st = shader_packs::Current();
+  if (!st->lut_size) {
+    style = st;
+    target = nullptr;
+    cur = {};
+    return cur;
+  }
+  const uint32_t mood = shader_packs::CurrentMood();
+  const std::vector<uint8_t>* want = &st->lut_rgba;
+  for (const auto& [k, data] : st->moods)
+    if (k == mood) want = &data;
+  if (mood != logged_mood) {
+    logged_mood = mood;
+    if (!st->moods.empty())
+      TRACE("[Estilo] momento del lightshow 0x" << std::hex << mood << std::dec
+                                                 << (want != &st->lut_rgba ? ": LUT propia" : ": LUT base"));
+  }
+  const auto now = Clock::now();
+  if (st != style) {   // estilo nuevo: sin fundido
+    style = st;
+    target = want;
+    cur = {std::make_shared<const std::vector<uint8_t>>(*want), static_cast<uint32_t>(st->lut_size), ++version};
+    from.clear();
+    return cur;
+  }
+  if (want != target) {   // momento nuevo: fundir desde lo que se ve ahora
+    target = want;
+    from = cur.data ? *cur.data : *want;
+    t0 = now;
+  }
+  if (!from.empty()) {
+    const float k = st->fade_s > 0
+                        ? std::min(1.f, std::chrono::duration<float>(now - t0).count() / st->fade_s)
+                        : 1.f;
+    if (k >= 1.f) {
+      from.clear();
+      cur = {std::make_shared<const std::vector<uint8_t>>(*target), cur.n, ++version};
+    } else {
+      auto mix = std::make_shared<std::vector<uint8_t>>(target->size());
+      const int w = static_cast<int>(k * 256);
+      for (size_t i = 0; i < mix->size(); ++i)
+        (*mix)[i] = static_cast<uint8_t>((from[i] * (256 - w) + (*target)[i] * w) >> 8);
+      cur = {std::move(mix), cur.n, ++version};
+    }
+  }
+  return cur;
+}
+
 }  // namespace
 
 const rex::graphics::GpuStats* GpuStats() { return g_hooks ? &g_hooks->stats : nullptr; }
@@ -542,6 +675,13 @@ void OnLogicFrame() {
   std::array<float, kConsts> c;
   bool any = song && Compose(fx, static_cast<float>(ms / 1000.0), c);
   if (song && !g_song_src.empty()) any = true;   // el shader de la cancion se ve siempre
+  // estilo visual con LUT propia (mods/shaders): la pasada la aplica siempre que haya cancion
+  const LutFrame lut = TickStyleLut();
+  if (song && lut.n) {
+    any = true;
+    c[72] = 1.f;
+    c[73] = static_cast<float>(lut.n);
+  }
   {
     std::lock_guard lock(Mutex());
     g_particle_level.store(Get().graphics.particles, std::memory_order_relaxed);
@@ -549,6 +689,7 @@ void OnLogicFrame() {
   {
     std::lock_guard<std::mutex> lk(g_mx);
     if (any) g_logic_consts = c;
+    g_logic_lut = lut;
   }
   g_logic_any.store(any, std::memory_order_release);
 }

@@ -28,13 +28,16 @@ int re_gfx_v9 = 1       // post-proceso
 int re_gfx_v10 = 0      // bloom
 int re_gfx_v11 = 0      // glow
 int re_gfx_v12 = 0      // blur
-int re_gfx_v13 = 5      // brillo (5 = neutro)
+int re_gfx_v13 = 1      // entradas de famosos (qb/entradas.q): 0 no, 1 si
 int re_gfx_v14 = 5      // contraste
 int re_gfx_v15 = 5      // saturacion
 int re_gfx_v16 = 0      // vineta
 int re_gfx_v17 = 0      // grano
 int re_gfx_v18 = 3      // publico (0 ninguno .. 3 original)
 int re_gfx_v19 = 0      // humo y niebla (0 optimizado .. 3 ultra)
+// fila 20, Visual Style: no es una global entera; re-wor (src/de/shader_packs.cpp) escribe el nombre del estilo
+int re_shd_req = 0      // 1 anterior, 2 siguiente (re-wor la devuelve a 0)
+string re_shd_text = "Warriors of Rock                                               "
 int re_gfx_active = 0  // 1 = el estado de options_facebook muestra la pantalla Graphics
 int re_gfx_reset = 0   // 1 = valores por defecto (re-wor lo vuelve a 0)
 int re_gfx_pending = 0 // 1 = hay cambios que se aplican al reiniciar (lo escribe re-wor)
@@ -59,7 +62,7 @@ script re_opt_label which = controls
         default
             list = [ w"CONTROLS" w"CONTROLES" w"COMMANDES" w"STEUERUNG" w"COMANDI" ]
     endswitch
-    FormatText textname = text "%t" t = (<list> [ ($re_lang_boot) ])
+    FormatText textname = text w"%t" t = (<list> [ ($re_lang_boot) ])
     return text = <text>
 endscript
 
@@ -179,9 +182,9 @@ endscript
 script re_lang_text
     names = [ w"English" w"Español" w"Français" w"Deutsch" w"Italiano" ]
     re_opt_label which = language
-    FormatText textname = text "%a:   %b" a = <text> b = (<names> [ ($re_lang) ])
+    FormatText textname = text w"%a:   %b" a = <text> b = (<names> [ ($re_lang) ])
     if ($re_lang != $re_lang_boot)
-        FormatText textname = text "%t  *" t = <text>
+        FormatText textname = text w"%t  *" t = <text>
     endif
     return text = <text>
 endscript
@@ -221,8 +224,8 @@ script re_restart_texts
         w"Einige Änderungen werden erst nach einem Neustart des Spiels wirksam."
         w"Alcune modifiche verranno applicate al riavvio del gioco."
     ]
-    FormatText textname = heading "%t" t = (<titles> [ ($re_lang_boot) ])
-    FormatText textname = body "%t" t = (<bodies> [ ($re_lang_boot) ])
+    FormatText textname = heading w"%t" t = (<titles> [ ($re_lang_boot) ])
+    FormatText textname = body w"%t" t = (<bodies> [ ($re_lang_boot) ])
     return heading = <heading> body = <body>
 endscript
 
@@ -313,22 +316,23 @@ script re_gfx_create_screen
     UIStack_SpawnBoundScriptNow anim_clouds params = { desc_id = re_gfx_menu_id }
     i = 0
     begin
-        re_gfx_row_text opt = <i>
+        re_gfx_opt_of_row row = <i>
+        re_gfx_row_text opt = <opt>
         mainmenu_setup_option {
             choose_script = re_gfx_change
-            choose_params = { opt = <i> dir = 1 choose = 1 }
+            choose_params = { opt = <opt> dir = 1 choose = 1 }
             back_script = re_gfx_back
             menu_item_text = <text>
             screen_id = re_gfx_menu_id
             helper_text = qs(0x03ac90f0)
         }
         <mainmenu_item_id> :SE_SetProps event_handlers = [
-            { pad_left re_gfx_change params = { opt = <i> dir = -1 } }
-            { pad_right re_gfx_change params = { opt = <i> dir = 1 } }
+            { pad_left re_gfx_change params = { opt = <opt> dir = -1 } }
+            { pad_right re_gfx_change params = { opt = <opt> dir = 1 } }
         ]
         i = (<i> + 1)
-    repeat 21
-    FormatText textname = text "*  Applies after restarting the game"
+    repeat 18
+    FormatText textname = text w"*  Applies after restarting the game"
     mainmenu_setup_option menu_item_text = <text> screen_id = re_gfx_menu_id helper_text = qs(0x03ac90f0) not_focusable
     main_menu_finalize
     LaunchEvent type = focus target = current_menu data = { child_index = 0 }
@@ -427,9 +431,8 @@ script re_gfx_info opt = 0
             kind = 1
             value = ($re_gfx_v12)
         case 13
-            label = "Brightness"
-            kind = 1
-            offset = -5
+            label = "Celebrity Intros"
+            values = [ "Off" "On" ]
             value = ($re_gfx_v13)
         case 14
             label = "Contrast"
@@ -457,6 +460,9 @@ script re_gfx_info opt = 0
             label = "Stage Smoke & Fog"
             values = [ "Optimized" "Medium" "High" "Ultra" ]
             value = ($re_gfx_v19)
+        case 20
+            label = "Visual Style"
+            kind = 3
         default
             label = "Reset to Defaults"
             kind = 2
@@ -517,14 +523,16 @@ endscript
 script re_gfx_row_text opt = 0
     re_gfx_info opt = <opt>
     if (<kind> = 1)
-        FormatText textname = text "%a:   %d" a = <label> d = (<value> + <offset>)
+        FormatText textname = text w"%a:   %d" a = <label> d = (<value> + <offset>)
     elseif (<kind> = 0)
-        FormatText textname = text "%a:   %b" a = <label> b = (<values> [ <value> ])
+        FormatText textname = text w"%a:   %b" a = <label> b = (<values> [ <value> ])
+    elseif (<kind> = 3)
+        FormatText textname = text w"%a:   %b" a = <label> b = ($re_shd_text)
     else
-        FormatText textname = text "%a" a = <label>
+        FormatText textname = text w"%a" a = <label>
     endif
     if (<restart> = 1)
-        FormatText textname = text "%t  *" t = <text>
+        FormatText textname = text w"%t  *" t = <text>
     endif
     return text = <text>
 endscript
@@ -540,6 +548,19 @@ script re_gfx_change opt = 0 dir = 1 choose = 0
         return
     endif
     re_gfx_info opt = <opt>
+    if (<kind> = 3)
+        if NOT ($re_shd_req = 0)
+            return
+        endif
+        if (<dir> > 0)
+            Change re_shd_req = 2
+        else
+            Change re_shd_req = 1
+        endif
+        UI_SFX menustate = generic uitype = select
+        SpawnScriptNow re_shd_refresh params = { opt = <opt> }
+        return
+    endif
     if (<kind> = 2)
         Change re_gfx_reset = 1
         UI_SFX menustate = generic uitype = select
@@ -587,24 +608,57 @@ script re_gfx_watch_redraw
     begin
         if ($re_gfx_redraw = 1)
             Change re_gfx_redraw = 0
-            i = 0
-            begin
-                re_gfx_refresh_row opt = <i>
-                i = (<i> + 1)
-            repeat 21
+            re_gfx_refresh_all
             return
         endif
         Wait 1 gameframe
     repeat 30
 endscript
 
+// re-wor contesta en un par de frames con el nombre del paquete de shaders
+script re_shd_refresh opt = 20
+    begin
+        if ($re_shd_req = 0)
+            break
+        endif
+        Wait 1 gameframe
+    repeat 60
+    re_gfx_refresh_row opt = <opt>
+endscript
+
+// Filas del menu: las opciones 13..17 (brillo, contraste, saturacion, vineta, grano) ya no existen; las que van
+// detras suben 5 filas.
+script re_gfx_opt_of_row row = 0
+    opt = <row>
+    if (<row> > 13)
+        opt = (<row> + 4)
+    endif
+    return opt = <opt>
+endscript
+
+script re_gfx_refresh_all
+    i = 0
+    begin
+        re_gfx_opt_of_row row = <i>
+        re_gfx_refresh_row opt = <opt>
+        i = (<i> + 1)
+    repeat 18
+endscript
+
 script re_gfx_refresh_row opt = 0
     if not ScreenElementExists id = re_gfx_menu_id
         return
     endif
+    if (<opt> > 13 and <opt> < 18)
+        return
+    endif
+    row = <opt>
+    if (<opt> > 17)
+        row = (<opt> - 4)
+    endif
     if GetScreenElementChildren id = current_menu
         re_gfx_row_text opt = <opt>
-        (<children> [ <opt> ]) :SE_SetProps menurow_txt_item_text = <text>
+        (<children> [ <row> ]) :SE_SetProps menurow_txt_item_text = <text>
     endif
 endscript
 
@@ -616,9 +670,5 @@ script re_gfx_refresh_after_reset
         endif
         Wait 1 gameframe
     repeat 60
-    i = 0
-    begin
-        re_gfx_refresh_row opt = <i>
-        i = (<i> + 1)
-    repeat 21
+    re_gfx_refresh_all
 endscript

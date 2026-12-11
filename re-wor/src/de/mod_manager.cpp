@@ -5,6 +5,7 @@
 #include <rex/filesystem/devices/host_path_entry.h>
 #include <rex/filesystem/entry.h>
 #include <rex/system/xio.h>
+#include <rex/ui/image_decode.h>
 
 #include <algorithm>
 #include <array>
@@ -25,6 +26,7 @@
 #include "core/path_resolver.hpp"
 #include "de/de_config.hpp"
 #include "mods/song_packages.hpp"
+#include "mods/virtual_cas.hpp"
 
 namespace re_wor::de {
 
@@ -34,7 +36,7 @@ constexpr size_t kMaxRecentOpens = 400;
 
 // Carpetas de mods/ que NO son mods individuales (las usa el cargador antiguo o filtros categoricos).
 const std::set<std::string> kReservedFolders = {"data", "baked", "raw", "song", "songs", "character", "characters",
-                                                "venue", "venues", "_templates", "_cache"};
+                                                "venue", "venues", "_templates", "_cache", "shaders"};
 
 std::string ToLower(std::string s) {
   std::transform(s.begin(), s.end(), s.begin(),
@@ -386,8 +388,7 @@ void BackupSave(size_t added) {
 std::vector<std::pair<std::string, std::filesystem::path>> ModManager::SongFiles(
     const std::function<std::filesystem::path(const std::string&)>& base) {
   std::vector<std::pair<std::string, std::filesystem::path>> out;
-  // el juego instalado en otra carpeta: valen las canciones junto a sus assets y las que van con el .exe
-  auto songs = mods::ScanSongs({root_, re_wor::core::get_executable_directory() / "mods"});
+  auto songs = mods::ScanSongs({root_});
   if (songs.empty()) return out;
   const auto cache = root_ / "_cache" / "songs";
   for (auto& s : songs) {
@@ -410,7 +411,11 @@ std::vector<std::pair<std::string, std::filesystem::path>> ModManager::SongFiles
     }
     if (!qb.count("qb.pak.xen") || !qb.count("qb.pab.xen")) throw std::runtime_error("faltan data/pak/qb.pak.xen y qb.pab.xen");
     for (const auto& [n, p] : mods::RegisterSongs(songs, qb, cache, root_ / "songs" / "orden.txt", BackupSave,
-                                                  [](const std::string& m) { TRACE("[Canciones] " << m); }))
+                                                  [](const std::string& m) { TRACE("[Canciones] " << m); },
+                                                  re_wor::core::get_executable_directory() / "icon",
+                                                  [](const mods::Bytes& f, int& w, int& h) {
+                                                    return rex::ui::DecodeImageRGBA(f.data(), f.size(), w, h);
+                                                  }))
       out.emplace_back("data\\pak\\" + n, p);
   } catch (const std::exception& e) {
     TRACE("[Canciones] no se pudo registrar la lista: " << e.what());
@@ -580,6 +585,39 @@ size_t ModManager::ApplyOverrides(const ResolveBaseFn& resolve_base) {
     if (src.slot != SIZE_MAX) slots_[src.slot].info.overrides++;
     injected_.push_back(std::move(record));
     applied++;
+  }
+
+  // Personajes importados: cas_pieces virtual (base del juego + piezas de mods/_cache/characters).
+  // Va en el arbol del juego base porque el juego abre los archivos por ahi. Si un mod trae su propio
+  // cas_pieces (archivo real), se respeta ese.
+  {
+    const bool mod_cas = std::any_of(injected_.begin(), injected_.end(), [](const InjectedFile& r) {
+      return r.replaced && ToLower(r.guest_path).find("cas_pieces.") != std::string::npos;
+    });
+    rex::filesystem::Entry* pak = resolve_base("data\\pak\\archive\\cas_pieces.pak.xen");
+    rex::filesystem::Entry* pab = resolve_base("data\\pak\\archive\\cas_pieces.pab.xen");
+    if (!mod_cas && pak && pab && pak->parent() && pak->parent() == pab->parent()) {
+      auto v = mods::BuildVirtualCasEntries(pak->device(), re_wor::core::get_assets_directory(), root_,
+                                            pak->parent());
+      if (v.pak_entry && v.pab_entry) {
+        auto& children = EntryChildrenAccess::Of(pak->parent());
+        int swapped = 0;
+        for (auto& c : children) {
+          if (c.get() == pak) {
+            retired_entries_.push_back(std::move(c));
+            c = std::move(v.pak_entry);
+            ++swapped;
+          } else if (c.get() == pab) {
+            retired_entries_.push_back(std::move(c));
+            c = std::move(v.pab_entry);
+            ++swapped;
+          }
+        }
+        TRACE("[ModManager]   cas_pieces virtual colocado (" << swapped << " entradas)");
+      }
+    } else if (mod_cas) {
+      TRACE("[ModManager]   cas_pieces: un mod trae el suyo, no se usa el virtual");
+    }
   }
 
   // compress.toc: el juego lee de cada archivo comprimido exactamente el tamano que dice

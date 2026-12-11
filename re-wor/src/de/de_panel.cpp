@@ -1,5 +1,6 @@
 #include "de/de_panel.hpp"
 #include "de/controls_menu.hpp"
+#include "de/startup_controls.hpp"
 
 #include <rex/input/input.h>
 #include <rex/input/input_system.h>
@@ -8,7 +9,11 @@
 #include <imgui.h>
 
 #include <algorithm>
+#include <cctype>
+#include <filesystem>
+#include <fstream>
 #include <numeric>
+#include <string>
 #include <vector>
 #include <cinttypes>
 #include <cstdio>
@@ -17,6 +22,7 @@
 
 #include "core/crash_handler.hpp"
 #include "core/path_resolver.hpp"
+#include "mods/mod_preloader.hpp"
 #include "de/de_config.hpp"
 #include "de/de_hooks.hpp"
 #include "de/edfx.hpp"
@@ -116,6 +122,9 @@ DePanelDialog* g_panel = nullptr;
 }  // namespace
 
 void DePanelDialog::Toggle(rex::ui::ImGuiDrawer* drawer, rex::Runtime* runtime, int select_tab) {
+  if (StartupControlsDialog::IsBlockingLaunch()) {
+    return;
+  }
   if (g_panel) {
     if (select_tab >= 0 && g_panel->selected_tab_ != select_tab) {
       g_panel->selected_tab_ = select_tab;
@@ -125,6 +134,7 @@ void DePanelDialog::Toggle(rex::ui::ImGuiDrawer* drawer, rex::Runtime* runtime, 
     return;
   }
   if (drawer) {
+    StartupControlsDialog::CloseIfOpen();
     auto* panel = new DePanelDialog(drawer, runtime);
     panel->selected_tab_ = select_tab;
   }
@@ -150,7 +160,9 @@ DePanelDialog::DePanelDialog(rex::ui::ImGuiDrawer* drawer, rex::Runtime* runtime
 DePanelDialog::~DePanelDialog() {
   if (g_panel == this) g_panel = nullptr;
   if (auto* kb = re_wor::input::KeyboardGuitarDriver::Instance()) kb->CancelKeyCapture();
-  re_wor::input::KeyboardGuitarDriver::SetSuppressed(false);
+  if (!StartupControlsDialog::IsOpen()) {
+    re_wor::input::KeyboardGuitarDriver::SetSuppressed(false);
+  }
   if (blocking_input_ && runtime_) {
     if (auto* in = dynamic_cast<rex::input::InputSystem*>(runtime_->input_system())) {
       in->RemoveUIInputBlocker();
@@ -399,6 +411,14 @@ void DePanelDialog::DrawPlayersSection() {
   auto& cfg = Get();
   if (ImGui::Button("Abrir Opciones > Controls en el juego (desde un menu)")) {
     controls::RequestOpen();
+  }
+  ImGui::SameLine();
+  if (ImGui::Button("Asistente inicial de controles")) {
+    auto* drawer = imgui_drawer();
+    auto* rt = runtime_;
+    Close();
+    StartupControlsDialog::Open(drawer, rt);
+    return;
   }
   const double now = ImGui::GetTime();
   if (now - devices_listed_at_ > 3.0) {
@@ -785,6 +805,56 @@ void RestartTag(bool pending) {
   if (pending) ImGui::TextColored(kWarn, "reinicio pendiente");
   else ImGui::TextDisabled("al reiniciar");
 }
+
+struct DynCharOpt {
+  std::string id;
+  std::string label;
+};
+
+struct BaseCharOpt {
+  const char* id;
+  const char* label;
+};
+
+const BaseCharOpt kBaseCharOptions[] = {
+    {"GH_Rocker_Johnny", "Johnny Napalm (WoR)"},
+    {"GH_Rocker_Axel", "Axel Steel (WoR)"},
+    {"GH_Rocker_Judy", "Judy Nails (WoR)"},
+    {"GH_Rocker_Lars", "Lars Umlaut (WoR)"},
+    {"GH_Rocker_Casey", "Casey Lynch (WoR)"},
+    {"GH_Rocker_Austin", "Austin Tejas (WoR)"},
+    {"GH_Rocker_Midori", "Midori (WoR)"},
+    {"GH_Rocker_Pandora", "Pandora (WoR)"},
+    {"GH_Rocker_Echo", "Echo Tesla (WoR)"},
+    {"GH_Rocker_Demigod", "Demigod of Rock (WoR)"},
+    {"GH_Rocker_Warrior_Johnny", "Warrior Johnny (WoR)"},
+    {"GH_Rocker_Warrior_Axel", "Warrior Axel (WoR)"},
+    {"GH_Rocker_Warrior_Judy", "Warrior Judy (WoR)"},
+    {"GH_Rocker_Warrior_Lars", "Warrior Lars (WoR)"},
+    {"GH_Rocker_Warrior_Casey", "Warrior Casey (WoR)"},
+    {"GH_Rocker_Warrior_Austin", "Warrior Austin (WoR)"},
+    {"GH_Rocker_Warrior_Midori", "Warrior Midori (WoR)"},
+    {"GH_Rocker_Warrior_Pandora", "Warrior Pandora (WoR)"},
+    {"GH_Rocker_Warrior_Echo", "Warrior Echo (WoR)"},
+    {"GH_Talent_skeleton", "Skeleton (WoR)"},
+    {"GH_Talent_rockbot", "Rockbot (WoR)"},
+};
+
+std::vector<DynCharOpt>& CachedChars() {
+  static std::vector<DynCharOpt> s_chars;
+  if (s_chars.empty()) {
+    for (const auto& base : kBaseCharOptions) {
+      s_chars.push_back({base.id, base.label});
+    }
+    for (const auto& c : re_wor::mods::GetPreloadedMods().characters) {
+      bool exists = std::any_of(s_chars.begin(), s_chars.end(), [&](const DynCharOpt& o) { return o.id == c.id; });
+      if (!exists) {
+        s_chars.push_back({c.id, c.label});
+      }
+    }
+  }
+  return s_chars;
+}
 }  // namespace
 
 // -----------------------------------------------------------------------------
@@ -810,69 +880,27 @@ void DePanelDialog::DrawBandTab() {
     inited = true;
   }
 
-  struct CharOpt {
-    const char* id;
-    const char* label;
-  };
-  static const CharOpt kCharOptions[] = {
-      // WoR Rockers Originales
-      {"GH_Rocker_Johnny", "Johnny Napalm (WoR)"},
-      {"GH_Rocker_Axel", "Axel Steel (WoR)"},
-      {"GH_Rocker_Judy", "Judy Nails (WoR)"},
-      {"GH_Rocker_Lars", "Lars Umlaut (WoR)"},
-      {"GH_Rocker_Casey", "Casey Lynch (WoR)"},
-      {"GH_Rocker_Austin", "Austin Tejas (WoR)"},
-      {"GH_Rocker_Midori", "Midori (WoR)"},
-      {"GH_Rocker_Pandora", "Pandora (WoR)"},
-      {"GH_Rocker_Echo", "Echo Tesla (WoR)"},
-      {"GH_Rocker_Demigod", "Demigod of Rock (WoR)"},
-      // WoR Warriors
-      {"GH_Rocker_Warrior_Johnny", "Warrior Johnny (WoR)"},
-      {"GH_Rocker_Warrior_Axel", "Warrior Axel (WoR)"},
-      {"GH_Rocker_Warrior_Judy", "Warrior Judy (WoR)"},
-      {"GH_Rocker_Warrior_Lars", "Warrior Lars (WoR)"},
-      {"GH_Rocker_Warrior_Casey", "Warrior Casey (WoR)"},
-      {"GH_Rocker_Warrior_Austin", "Warrior Austin (WoR)"},
-      {"GH_Rocker_Warrior_Midori", "Warrior Midori (WoR)"},
-      {"GH_Rocker_Warrior_Pandora", "Warrior Pandora (WoR)"},
-      {"GH_Rocker_Warrior_Echo", "Warrior Echo (WoR)"},
-      // Customs y Talentos (GHWT:DE / Mods)
-      {"GH_Talent_hayleywilliams", "Hayley Williams (Paramore)"},
-      {"GH_Talent_travisbarker", "Travis Barker (Blink-182)"},
-      {"GH_Talent_sting", "Sting (The Police)"},
-      {"GH_Talent_jimi", "Jimi Hendrix"},
-      {"GH_Talent_ozzy", "Ozzy Osbourne"},
-      {"GH_Talent_billy", "Billy Corgan (Smashing Pumpkins)"},
-      {"GH_Talent_zakkwylde", "Zakk Wylde"},
-      {"GH_Talent_tednugent", "Ted Nugent"},
-      {"GH_Talent_gerard_way", "Gerard Way (My Chemical Romance)"},
-      {"GH_Talent_murdoc", "Murdoc Niccals (Gorillaz)"},
-      {"GH_Talent_c_2_d", "2D (Gorillaz)"},
-      {"GH_Talent_russellfortnite", "Russell (Gorillaz)"},
-      {"GH_Talent_skeleton", "Skeleton (Esqueleto)"},
-      {"GH_Talent_rockbot", "Rockbot (Robot)"},
-  };
-  constexpr int kCharOptCount = static_cast<int>(sizeof(kCharOptions) / sizeof(kCharOptions[0]));
+  const auto& s_all_chars = CachedChars();
 
   auto DrawSelector = [&](const char* title, const char* role_name, char* buffer, size_t buf_size) {
     ImGui::PushID(role_name);
     ImGui::TextColored(kAccent, "%s", title);
 
     int cur_idx = -1;
-    for (int i = 0; i < kCharOptCount; ++i) {
-      if (std::strcmp(buffer, kCharOptions[i].id) == 0) {
+    for (int i = 0; i < static_cast<int>(s_all_chars.size()); ++i) {
+      if (std::strcmp(buffer, s_all_chars[i].id.c_str()) == 0) {
         cur_idx = i;
         break;
       }
     }
 
-    const char* combo_preview = (cur_idx >= 0) ? kCharOptions[cur_idx].label : (buffer[0] ? buffer : "[Personalizado / Ninguno]");
+    const char* combo_preview = (cur_idx >= 0) ? s_all_chars[cur_idx].label.c_str() : (buffer[0] ? buffer : "[Personalizado / Ninguno]");
     ImGui::SetNextItemWidth(300);
     if (ImGui::BeginCombo("##combo", combo_preview)) {
-      for (int i = 0; i < kCharOptCount; ++i) {
+      for (int i = 0; i < static_cast<int>(s_all_chars.size()); ++i) {
         bool is_sel = (cur_idx == i);
-        if (ImGui::Selectable(kCharOptions[i].label, is_sel)) {
-          std::strncpy(buffer, kCharOptions[i].id, buf_size - 1);
+        if (ImGui::Selectable(s_all_chars[i].label.c_str(), is_sel)) {
+          std::strncpy(buffer, s_all_chars[i].id.c_str(), buf_size - 1);
         }
         if (is_sel) ImGui::SetItemDefaultFocus();
       }
@@ -1177,7 +1205,7 @@ void DePanelDialog::DrawDevTab() {
 
   // ---------------------------------------------------------------- Archivos
   if (ImGui::BeginTabItem("Archivos")) {
-    if (ImGui::Button("Abrir carpeta del juego")) OpenInExplorer(re_wor::core::get_base_directory());
+    if (ImGui::Button("Abrir carpeta del juego")) OpenInExplorer(re_wor::core::get_executable_directory());
     ImGui::SameLine();
     if (ImGui::Button("Abrir assets")) OpenInExplorer(re_wor::core::get_assets_directory());
     ImGui::SameLine();
@@ -1533,31 +1561,7 @@ void DePanelDialog::DrawGraphicsTab() {
   } else {
     ImGui::TextColored(kWarn, "Este escenario no deja separar el fondo del HUD: aqui no se aplica.");
   }
-  {
-    struct Preset {
-      const char* name;
-      float bloom, glow, br, co, sa, vi, gr;
-    };
-    const Preset presets[] = {{"Original", 0, 0, 0, 0, 0, 0, 0},
-                              {"Vivo", .25f, 0, .05f, .15f, .25f, 0, 0},
-                              {"Concierto", .55f, .35f, .05f, .2f, .15f, .25f, 0},
-                              {"Cine", .2f, .1f, -.05f, .25f, -.15f, .45f, .25f},
-                              {"Suave", .1f, .45f, .05f, -.1f, -.05f, .1f, 0}};
-    for (size_t i = 0; i < 5; ++i) {
-      if (i) ImGui::SameLine();
-      if (ImGui::Button(presets[i].name, ImVec2(110, 0))) {
-        const auto& p = presets[i];
-        g.bloom = p.bloom;
-        g.glow = p.glow;
-        g.brightness = p.br;
-        g.contrast = p.co;
-        g.saturation = p.sa;
-        g.vignette = p.vi;
-        g.grain = p.gr;
-        changed = true;
-      }
-    }
-  }
+  ImGui::TextDisabled("El color, la vineta y el grano son de cada cancion y del estilo visual (mods/shaders).");
   struct S {
     const char* label;
     float* v;
@@ -1568,11 +1572,6 @@ void DePanelDialog::DrawGraphicsTab() {
       {"Bloom", &g.bloom, 0, 1, "Resplandor alrededor de las luces mas fuertes (focos, pirotecnia)."},
       {"Glow", &g.glow, 0, 1, "Resplandor suave de toda la zona iluminada."},
       {"Blur", &g.blur, 0, 1, "Desenfoque suave del escenario."},
-      {"Brillo", &g.brightness, -1, 1, nullptr},
-      {"Contraste", &g.contrast, -1, 1, nullptr},
-      {"Saturacion", &g.saturation, -1, 1, "-1 = blanco y negro."},
-      {"Vineta", &g.vignette, 0, 1, "Oscurece los bordes de la imagen."},
-      {"Grano", &g.grain, 0, 1, "Grano de pelicula."},
   };
   for (const auto& s : sliders) {
     Row(s.label);

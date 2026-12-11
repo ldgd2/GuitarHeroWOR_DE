@@ -85,7 +85,7 @@ endscript
 
 script re_band_voc_text
     re_band_name idx = ($re_band_voc_idx)
-    FormatText textname = text "Vocalist:   %b" b = <name>
+    FormatText textname = text w"Vocalist:   %b" b = <name>
     return text = <text>
 endscript
 
@@ -103,7 +103,7 @@ endscript
 
 script re_band_guit_text
     re_band_name idx = ($re_band_guit_idx)
-    FormatText textname = text "Guitarist:   %b" b = <name>
+    FormatText textname = text w"Guitarist:   %b" b = <name>
     return text = <text>
 endscript
 
@@ -121,7 +121,7 @@ endscript
 
 script re_band_bass_text
     re_band_name idx = ($re_band_bass_idx)
-    FormatText textname = text "Bassist:   %b" b = <name>
+    FormatText textname = text w"Bassist:   %b" b = <name>
     return text = <text>
 endscript
 
@@ -139,7 +139,7 @@ endscript
 
 script re_band_drum_text
     re_band_name idx = ($re_band_drum_idx)
-    FormatText textname = text "Drummer:   %b" b = <name>
+    FormatText textname = text w"Drummer:   %b" b = <name>
     return text = <text>
 endscript
 

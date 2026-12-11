@@ -38,9 +38,9 @@ script re_vis_row_text part = 0
             value = ($re_vis_text2)
             changed = ($re_vis_new2)
     endswitch
-    FormatText textname = text "%a:   %b" a = (<labels> [ ($re_lang_boot) ]) b = <value>
+    FormatText textname = text w"%a:   %b" a = (<labels> [ ($re_lang_boot) ]) b = <value>
     if (<changed> = 1)
-        FormatText textname = text "%t  *" t = <text>
+        FormatText textname = text w"%t  *" t = <text>
     endif
     return text = <text>
 endscript
@@ -88,7 +88,7 @@ script re_vis_create_screen
         w"*  Wird nach einem Neustart wirksam"
         w"*  Si applica al riavvio del gioco"
     ]
-    FormatText textname = text "%t" t = (<notes> [ ($re_lang_boot) ])
+    FormatText textname = text w"%t" t = (<notes> [ ($re_lang_boot) ])
     mainmenu_setup_option menu_item_text = <text> screen_id = re_vis_menu_id helper_text = qs(0x03ac90f0) not_focusable
     main_menu_finalize
     LaunchEvent type = focus target = current_menu data = { child_index = 0 }

@@ -1,4 +1,5 @@
 #include "mods/mod_vfs.hpp"
+#include "mods/virtual_cas.hpp"
 #include "mods/vfs_mod_loader.hpp"
 #include "core/path_resolver.hpp"
 #include "core/crash_handler.hpp"
@@ -105,12 +106,20 @@ class ModOverlayDevice : public rex::filesystem::Device {
     };
 
     ensure_dir(mods_path_);
-    ensure_dir(pak_mods_path_);
-    ensure_dir(data_mods_path_);
 
     bool mods_ok = mods_device_->Initialize();
-    bool pak_mods_ok = pak_mods_device_->Initialize();
-    bool data_mods_ok = data_mods_device_->Initialize();
+    bool pak_mods_ok = false;
+    if (std::filesystem::is_directory(pak_mods_path_, ec)) {
+      pak_mods_ok = pak_mods_device_->Initialize();
+    } else {
+      pak_mods_device_.reset();
+    }
+    bool data_mods_ok = false;
+    if (std::filesystem::is_directory(data_mods_path_, ec)) {
+      data_mods_ok = data_mods_device_->Initialize();
+    } else {
+      data_mods_device_.reset();
+    }
     bool base_ok = base_device_->Initialize();
     bool data_ok = data_device_->Initialize();
     pak_device_->Initialize();
@@ -138,6 +147,9 @@ class ModOverlayDevice : public rex::filesystem::Device {
     std::cout << "[ModVFS]   6. PAK dir:            '" << pak_path_.string() << "'\n";
     std::cout << "[ModVFS]   7. Zones dir:          '" << zones_path_.string() << "'\n";
     std::cout << "[ModVFS]   8. UI dir:             '" << ui_path_.string() << "'\n";
+
+    // El cas_pieces virtual lo coloca ModManager en el arbol del juego base (el juego abre los archivos por
+    // ahi y nunca llega a este dispositivo); construirlo aqui tambien solo duplicaria la memoria.
 
     return base_ok || data_ok || mods_ok;
   }
@@ -170,6 +182,20 @@ class ModOverlayDevice : public rex::filesystem::Device {
     auto last_slash = filename.find_last_of("\\/");
     if (last_slash != std::string_view::npos) {
       filename = filename.substr(last_slash + 1);
+    }
+
+    auto eq_ci = [](std::string_view a, std::string_view b) {
+      if (a.size() != b.size()) return false;
+      for (size_t i = 0; i < a.size(); ++i) {
+        if (std::tolower(static_cast<unsigned char>(a[i])) != b[i]) return false;
+      }
+      return true;
+    };
+    if (eq_ci(filename, "cas_pieces.pak.xen") && virtual_cas_.pak_entry) {
+      return virtual_cas_.pak_entry.get();
+    }
+    if (eq_ci(filename, "cas_pieces.pab.xen") && virtual_cas_.pab_entry) {
+      return virtual_cas_.pab_entry.get();
     }
 
     if (!clean_path.empty()) {
@@ -346,6 +372,7 @@ class ModOverlayDevice : public rex::filesystem::Device {
   std::unique_ptr<rex::filesystem::HostPathDevice> compressed_ui_device_;
   std::unique_ptr<rex::filesystem::HostPathDevice> compressed_jams_device_;
   std::unique_ptr<rex::filesystem::HostPathDevice> compressed_fx_device_;
+  VirtualCasEntries virtual_cas_;
 };
 
 bool initialize_mod_vfs(rex::Runtime* runtime) {
@@ -361,23 +388,9 @@ bool initialize_mod_vfs(rex::Runtime* runtime) {
   g_data_mods_root = g_assets_root / "data" / "mods";
 
   std::error_code ec;
-  auto create_readme = [&](const std::filesystem::path& dir, const std::string& title) {
-    if (!std::filesystem::exists(dir, ec)) {
-      std::filesystem::create_directories(dir, ec);
-    }
-    std::ofstream readme(dir / "README.txt");
-    if (readme.is_open()) {
-      readme << title << "\n";
-      readme << "====================================================\n\n";
-      readme << "Drop your modified .pak.xen, .qb.xen, .fsb.xen, or loose song/script files here.\n";
-      readme << "Files in this directory take priority over original assets.\n";
-      readme.close();
-    }
-  };
-
-  create_readme(g_mods_root, "Guitar Hero: Warriors of Rock (re-wor) - Root Mods Directory");
-  create_readme(g_pak_mods_root, "Guitar Hero: Warriors of Rock (re-wor) - PAK/MODS Directory (GHWT:DE Compatible)");
-  create_readme(g_data_mods_root, "Guitar Hero: Warriors of Rock (re-wor) - DATA/MODS Directory");
+  if (!std::filesystem::exists(g_mods_root, ec)) {
+    std::filesystem::create_directories(g_mods_root, ec);
+  }
 
   const std::string mount_path = "\\Device\\Harddisk0\\Partition1";
   const std::string null_mount = "\\Device\\Harddisk0";

@@ -55,6 +55,9 @@ struct D3D12RenderTargetCache::SandboxState {
   ID3D12Resource* cb = nullptr;
   uint8_t* cb_map = nullptr;
   uint32_t cb_slot = 0;
+  ID3D12Resource* lut = nullptr;             // LUT 3D de color (t1)
+  uint32_t lut_version = 0xFFFFFFFFu, lut_n = 0;
+  std::vector<ID3D12Resource*> old_luts;     // subidas y LUT viejas: pueden estar en listas en vuelo
   int errors = 0;
   bool warned_path = false, warned_msaa = false;
   uint64_t passes = 0;
@@ -164,16 +167,22 @@ void D3D12RenderTargetCache::SandboxPass(uint32_t scissor_br, uint32_t rt_index)
   if (S.vs.empty()) return;
 
   if (!S.root) {
-    D3D12_DESCRIPTOR_RANGE range = {};
-    range.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
-    range.NumDescriptors = 1;
-    D3D12_ROOT_PARAMETER params[2] = {};
+    // t0 = copia de la imagen, t1 = LUT 3D; cada una en su tabla (los descriptores de un uso no son contiguos)
+    D3D12_DESCRIPTOR_RANGE ranges[2] = {};
+    for (uint32_t i = 0; i < 2; ++i) {
+      ranges[i].RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
+      ranges[i].NumDescriptors = 1;
+      ranges[i].BaseShaderRegister = i;
+    }
+    D3D12_ROOT_PARAMETER params[3] = {};
     params[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
     params[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
-    params[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
-    params[1].DescriptorTable.NumDescriptorRanges = 1;
-    params[1].DescriptorTable.pDescriptorRanges = &range;
-    params[1].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
+    for (uint32_t i = 0; i < 2; ++i) {
+      params[1 + i].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+      params[1 + i].DescriptorTable.NumDescriptorRanges = 1;
+      params[1 + i].DescriptorTable.pDescriptorRanges = &ranges[i];
+      params[1 + i].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
+    }
     D3D12_STATIC_SAMPLER_DESC samplers[2] = {};
     for (uint32_t i = 0; i < 2; ++i) {
       samplers[i].Filter = i == 0 ? D3D12_FILTER_MIN_MAG_MIP_LINEAR : D3D12_FILTER_MIN_MAG_MIP_POINT;
@@ -183,7 +192,7 @@ void D3D12RenderTargetCache::SandboxPass(uint32_t scissor_br, uint32_t rt_index)
       samplers[i].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
     }
     D3D12_ROOT_SIGNATURE_DESC desc = {};
-    desc.NumParameters = 2;
+    desc.NumParameters = 3;
     desc.pParameters = params;
     desc.NumStaticSamplers = 2;
     desc.pStaticSamplers = samplers;
@@ -245,14 +254,91 @@ void D3D12RenderTargetCache::SandboxPass(uint32_t scissor_br, uint32_t rt_index)
   S.copy_state = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
   command_processor_.SubmitBarriers();
 
-  ui::d3d12::util::DescriptorCpuGpuHandlePair srv;
-  if (!command_processor_.RequestOneUseSingleViewDescriptors(1, &srv)) return;
+  // ---- LUT 3D (t1): se sube cuando el juego cambia lut_version; sin LUT, una identidad de 2x2x2 ----
+  if (!S.lut || S.lut_version != hooks.lut_version) {
+    const uint32_t n = hooks.lut && hooks.lut_size >= 2 && hooks.lut_size <= 64 ? hooks.lut_size : 2;
+    std::vector<uint8_t> ident;
+    const uint8_t* src = hooks.lut && n == hooks.lut_size ? hooks.lut : nullptr;
+    if (!src) {
+      ident.resize(8 * 4);
+      for (uint32_t i = 0; i < 8; ++i) {
+        ident[i * 4 + 0] = (i & 1) ? 255 : 0;
+        ident[i * 4 + 1] = (i & 2) ? 255 : 0;
+        ident[i * 4 + 2] = (i & 4) ? 255 : 0;
+        ident[i * 4 + 3] = 255;
+      }
+      src = ident.data();
+    }
+    D3D12_RESOURCE_DESC td = {};
+    td.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE3D;
+    td.Width = n;
+    td.Height = n;
+    td.DepthOrArraySize = uint16_t(n);
+    td.MipLevels = 1;
+    td.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    td.SampleDesc.Count = 1;
+    td.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
+    D3D12_PLACED_SUBRESOURCE_FOOTPRINT fp = {};
+    UINT64 total = 0;
+    device->GetCopyableFootprints(&td, 0, 1, 0, &fp, nullptr, nullptr, &total);
+    D3D12_RESOURCE_DESC ud = {};
+    ud.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+    ud.Width = total;
+    ud.Height = ud.DepthOrArraySize = ud.MipLevels = 1;
+    ud.SampleDesc.Count = 1;
+    ud.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+    ID3D12Resource* tex = nullptr;
+    ID3D12Resource* up = nullptr;
+    uint8_t* map = nullptr;
+    if (SUCCEEDED(device->CreateCommittedResource(&ui::d3d12::util::kHeapPropertiesDefault, D3D12_HEAP_FLAG_NONE, &td,
+                                                  D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&tex))) &&
+        SUCCEEDED(device->CreateCommittedResource(&ui::d3d12::util::kHeapPropertiesUpload, D3D12_HEAP_FLAG_NONE, &ud,
+                                                  D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, IID_PPV_ARGS(&up))) &&
+        SUCCEEDED(up->Map(0, nullptr, reinterpret_cast<void**>(&map)))) {
+      for (uint32_t z = 0; z < n; ++z)
+        for (uint32_t y = 0; y < n; ++y)
+          std::memcpy(map + fp.Offset + size_t(z) * fp.Footprint.RowPitch * n + size_t(y) * fp.Footprint.RowPitch,
+                      src + (size_t(z) * n + y) * n * 4, size_t(n) * 4);
+      up->Unmap(0, nullptr);
+      D3D12_TEXTURE_COPY_LOCATION dl = {}, sl = {};
+      dl.pResource = tex;
+      dl.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+      sl.pResource = up;
+      sl.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+      sl.PlacedFootprint = fp;
+      command_processor_.GetDeferredCommandList().D3DCopyTextureRegion(&dl, 0, 0, 0, &sl, nullptr);
+      command_processor_.PushTransitionBarrier(tex, D3D12_RESOURCE_STATE_COPY_DEST,
+                                               D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+      command_processor_.SubmitBarriers();
+      if (S.lut) S.old_luts.push_back(S.lut);
+      S.old_luts.push_back(up);
+      S.lut = tex;
+      S.lut_n = n;
+      S.lut_version = hooks.lut_version;
+      Log("[Sandbox/GPU] LUT de color %ux%ux%u subida%s", n, n, n, n == hooks.lut_size ? "" : " (identidad)");
+    } else {
+      if (tex) tex->Release();
+      if (up) up->Release();
+      Log("[Sandbox/GPU] no se pudo crear la LUT de color");
+      ++S.errors;
+      return;
+    }
+  }
+
+  ui::d3d12::util::DescriptorCpuGpuHandlePair srv[2];
+  if (!command_processor_.RequestOneUseSingleViewDescriptors(2, srv)) return;
   D3D12_SHADER_RESOURCE_VIEW_DESC sd = {};
   sd.Format = draw_format;
   sd.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
   sd.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
   sd.Texture2D.MipLevels = 1;
-  device->CreateShaderResourceView(S.copy, &sd, srv.first);
+  device->CreateShaderResourceView(S.copy, &sd, srv[0].first);
+  D3D12_SHADER_RESOURCE_VIEW_DESC ld = {};
+  ld.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+  ld.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE3D;
+  ld.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+  ld.Texture3D.MipLevels = 1;
+  device->CreateShaderResourceView(S.lut, &ld, srv[1].first);
 
   // ---- zona dibujada y constantes ----
   SandboxPassInfo info;
@@ -269,7 +355,11 @@ void D3D12RenderTargetCache::SandboxPass(uint32_t scissor_br, uint32_t rt_index)
   if (hooks.before_pass) hooks.before_pass(info);
   const uint32_t slot = S.cb_slot++ % kCbSlots;
   std::memset(S.cb_map + slot * kCbSlotBytes, 0, kCbSlotBytes);
-  std::memcpy(S.cb_map + slot * kCbSlotBytes, hooks.constants, std::min<uint32_t>(hooks.constant_count, 256) * 4);
+  {   // lo que el juego no manda va a cero: si no, el shader (que se recarga aparte) leeria valores de otro frame
+    const uint32_t n = std::min<uint32_t>(hooks.constant_count, 256);
+    std::memcpy(S.cb_map + slot * kCbSlotBytes, hooks.constants, n * 4);
+    std::memset(S.cb_map + slot * kCbSlotBytes + n * 4, 0, kCbSlotBytes - n * 4);
+  }
   const D3D12_GPU_VIRTUAL_ADDRESS cb_addr = S.cb->GetGPUVirtualAddress() + uint64_t(slot) * kCbSlotBytes;
 
   // ---- dibujar ----
@@ -284,7 +374,8 @@ void D3D12RenderTargetCache::SandboxPass(uint32_t scissor_br, uint32_t rt_index)
   D3D12_RECT sc = {0, 0, LONG(w), LONG(h)};
   command_processor_.SetScissorRect(sc);
   cl.D3DSetGraphicsRootConstantBufferView(0, cb_addr);
-  cl.D3DSetGraphicsRootDescriptorTable(1, srv.second);
+  cl.D3DSetGraphicsRootDescriptorTable(1, srv[0].second);
+  cl.D3DSetGraphicsRootDescriptorTable(2, srv[1].second);
   cl.D3DDrawInstanced(3, 1, 0, 0);
   if (psos.part && hooks.particle_instances) {
     command_processor_.SetExternalPipeline(psos.part);

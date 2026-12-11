@@ -269,15 +269,15 @@ bool InitializeVFSModLoader(rex::Runtime* runtime, const ModLoaderConfig& config
   g_runtime = runtime;
   g_loader_config = config;
 
-  auto base_dir = re_wor::core::get_base_directory();
+  auto exe_dir = re_wor::core::get_executable_directory();
   auto assets_dir = re_wor::core::get_assets_directory();
 
-  if (g_loader_config.baked_data_path.is_relative()) g_loader_config.baked_data_path = base_dir / g_loader_config.baked_data_path;
-  if (g_loader_config.raw_data_path.is_relative()) g_loader_config.raw_data_path = base_dir / g_loader_config.raw_data_path;
-  if (g_loader_config.song_mods_path.is_relative()) g_loader_config.song_mods_path = base_dir / g_loader_config.song_mods_path;
-  if (g_loader_config.characters_mods_path.is_relative()) g_loader_config.characters_mods_path = base_dir / g_loader_config.characters_mods_path;
-  if (g_loader_config.venues_mods_path.is_relative()) g_loader_config.venues_mods_path = base_dir / g_loader_config.venues_mods_path;
-  if (g_loader_config.base_mods_path.is_relative()) g_loader_config.base_mods_path = base_dir / g_loader_config.base_mods_path;
+  if (g_loader_config.baked_data_path.is_relative()) g_loader_config.baked_data_path = exe_dir / g_loader_config.baked_data_path;
+  if (g_loader_config.raw_data_path.is_relative()) g_loader_config.raw_data_path = exe_dir / g_loader_config.raw_data_path;
+  if (g_loader_config.song_mods_path.is_relative()) g_loader_config.song_mods_path = exe_dir / g_loader_config.song_mods_path;
+  if (g_loader_config.characters_mods_path.is_relative()) g_loader_config.characters_mods_path = exe_dir / g_loader_config.characters_mods_path;
+  if (g_loader_config.venues_mods_path.is_relative()) g_loader_config.venues_mods_path = exe_dir / g_loader_config.venues_mods_path;
+  if (g_loader_config.base_mods_path.is_relative()) g_loader_config.base_mods_path = exe_dir / g_loader_config.base_mods_path;
 
   if (g_loader_config.pak_mods_path.is_relative()) g_loader_config.pak_mods_path = assets_dir / "data" / "pak" / "mods";
   if (g_loader_config.pak_mods_characters_path.is_relative()) g_loader_config.pak_mods_characters_path = assets_dir / "data" / "pak" / "mods" / "characters";
@@ -287,20 +287,7 @@ bool InitializeVFSModLoader(rex::Runtime* runtime, const ModLoaderConfig& config
   if (g_loader_config.assets_path.is_relative()) g_loader_config.assets_path = assets_dir;
 
   std::error_code ec;
-  // Crear las carpetas de la arquitectura si no existen
-  fs::create_directories(g_loader_config.baked_data_path / "streams", ec);
-  fs::create_directories(g_loader_config.baked_data_path / "songs", ec);
-  fs::create_directories(g_loader_config.baked_data_path / "pak", ec);
-  fs::create_directories(g_loader_config.raw_data_path / "scripts", ec);
-  fs::create_directories(g_loader_config.characters_mods_path, ec);
-  fs::create_directories(g_loader_config.venues_mods_path, ec);
-  fs::create_directories(g_loader_config.song_mods_path, ec);
-  fs::create_directories(g_loader_config.pak_mods_characters_path, ec);
-  fs::create_directories(g_loader_config.pak_mods_venues_path, ec);
-  fs::create_directories(g_loader_config.pak_mods_song_path, ec);
-  fs::create_directories(assets_dir / "data" / "pak" / "mod" / "characters", ec);
-  fs::create_directories(assets_dir / "data" / "pak" / "mod" / "venues", ec);
-  fs::create_directories(assets_dir / "data" / "pak" / "mod" / "song", ec);
+  // Solo asegurar la carpeta mods/ junto al ejecutable (nunca crear carpetas dentro de assets/)
   fs::create_directories(g_loader_config.base_mods_path, ec);
 
   // Expansión de Heaps si está habilitada

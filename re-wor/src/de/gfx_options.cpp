@@ -18,6 +18,8 @@
 #include "de/edfx.hpp"
 #include "de/frame_pacing.hpp"
 #include "de/visual_menu.hpp"
+#include "de/postfx_looks.hpp"
+#include "de/shader_packs.hpp"
 #include "de/qb_bridge.hpp"
 #include "de/render_sandbox.hpp"
 #include "nativegfx/full/full_pipeline.hpp"
@@ -267,17 +269,18 @@ void TickDisplayConfirm(uint8_t* base) {
 
 // ---------------------------------------------------------------------------- menu del juego
 namespace {
-// re_gfx_v0 .. re_gfx_v19, mismo orden que qb/options_graphics.q
+// re_gfx_v0 .. re_gfx_v19, mismo orden que qb/options_graphics.q. 13..17 eran brillo, contraste, saturacion, vineta
+// y grano: ya no son opciones (son del post-proceso de cada cancion y del estilo visual). 13 es ahora Celebrity
+// Intros (se guarda por nombre en el .toml, asi que un valor viejo de brillo no se confunde con el).
 enum Opt {
   kPreset, kApi, kResolution, kDisplayMode, kFrameRate, kVSync, kShowFps, kAntiAliasing,
-  kTextureFilter, kPostFx, kBloom, kGlow, kBlur, kBrightness, kContrast, kSaturation, kVignette, kGrain,
+  kTextureFilter, kPostFx, kBloom, kGlow, kBlur, kCelebIntros, kRemoved14, kRemoved15, kRemoved16, kRemoved17,
   kCrowd, kParticles, kOptions
 };
 const char* const kResolutions[] = {"", "720p", "1080p", "1440p", "4k"};
 const int kRates[] = {60, 75, 120, 144, 165, 240};
 
 int Step10(float v) { return std::clamp(static_cast<int>(std::lround(v * 10)), 0, 10); }      // 0..1 -> 0..10
-int Signed10(float v) { return std::clamp(static_cast<int>(std::lround(v * 5)) + 5, 0, 10); }  // -1..1 -> 0..10
 
 void ToMenu(const GraphicsConfig& g, int* m) {
   m[kPreset] = std::clamp(g.preset, 0, 4);
@@ -295,13 +298,9 @@ void ToMenu(const GraphicsConfig& g, int* m) {
   m[kBloom] = Step10(g.bloom);
   m[kGlow] = Step10(g.glow);
   m[kBlur] = Step10(g.blur);
-  m[kBrightness] = Signed10(g.brightness);
-  m[kContrast] = Signed10(g.contrast);
-  m[kSaturation] = Signed10(g.saturation);
-  m[kVignette] = Step10(g.vignette);
-  m[kGrain] = Step10(g.grain);
   m[kCrowd] = std::clamp(g.crowd, 0, 3);
   m[kParticles] = std::clamp(g.particles, 0, 3);
+  m[kCelebIntros] = g.celeb_intros ? 1 : 0;
 }
 
 void FromMenu(int i, int v, GraphicsConfig& g) {
@@ -324,13 +323,9 @@ void FromMenu(int i, int v, GraphicsConfig& g) {
     case kBloom: g.bloom = in(11) / 10.f; break;
     case kGlow: g.glow = in(11) / 10.f; break;
     case kBlur: g.blur = in(11) / 10.f; break;
-    case kBrightness: g.brightness = (in(11) - 5) / 5.f; break;
-    case kContrast: g.contrast = (in(11) - 5) / 5.f; break;
-    case kSaturation: g.saturation = (in(11) - 5) / 5.f; break;
-    case kVignette: g.vignette = in(11) / 10.f; break;
-    case kGrain: g.grain = in(11) / 10.f; break;
     case kCrowd: g.crowd = in(4); break;
     case kParticles: g.particles = in(4); break;
+    case kCelebIntros: g.celeb_intros = v != 0; break;
   }
   g.preset = g.MatchPreset();   // tocar a mano una opcion del preset lo deja en Custom
 }
@@ -381,6 +376,8 @@ void SyncGameMenu(uint8_t* base) {
   static int tick = 0;
   if (!base || !qb_bridge::ScriptsLoaded()) return;
   visual::Tick(base);     // Options > Visual (qb/options_visual.q)
+  shader_packs::Tick(base);   // Options > Graphics > Visual Style (mods/shaders)
+  postfx::Tick(base);         // filtros que piden las canciones con los scripts TOD_Proxim_Apply_* (mods/postfx)
   controls::Tick(base);   // Options > Controls (qb/controls.q): cada frame, para que el menu responda al momento
   if (++tick % 6) return;   // el resto, 10 veces por segundo basta
 
@@ -421,8 +418,10 @@ void SyncGameMenu(uint8_t* base) {
   if (qb_bridge::ReadIntGlobal("re_gfx_reset", base, &reset) && reset) {
     const std::string res = cur.resolution;   // resolucion y modo no cambian sin confirmar
     const int mode = cur.window_mode;
+    const std::string shaders = cur.shaders;   // el paquete de shaders tampoco: es una eleccion de juego, no de calidad
     cur = GraphicsConfig{};   // valores por defecto (preset High)
     cur.resolution = res;
+    cur.shaders = shaders;
     cur.window_mode = mode;
     changed = true;
   } else {

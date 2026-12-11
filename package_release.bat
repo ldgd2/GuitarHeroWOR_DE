@@ -60,9 +60,13 @@ if errorlevel 1 (
 :: Copiar DLLs requeridas
 copy /y "%BIN_DIR%\*.dll" "%STAGING_DIR%\" >nul
 
-:: Copiar configuracion y shaders
+:: Iconos de los juegos de la lista de canciones
+if exist "%ROOT_DIR%re-wor\icon" xcopy /e /i /y /q "%ROOT_DIR%re-wor\icon" "%STAGING_DIR%\icon" >nul
+
+:: Copiar configuracion y shaders (limpiando dispositivos locales para que el asistente inicial configure teclado/control)
 if exist "%ROOT_DIR%re-wor\re_wor_de.toml" (
     copy /y "%ROOT_DIR%re-wor\re_wor_de.toml" "%STAGING_DIR%\" >nul
+    powershell -NoProfile -Command "$p='%STAGING_DIR%\re_wor_de.toml'; $c=Get-Content -Raw -Path $p; $c=[regex]::Replace($c,'(?m)^(\s*(?:keyboard|keyboard_name|pad|pad_name|mic|mic_name)\s*=\s*)''[^'']*''','$1'''''); Set-Content -NoNewline -Path $p -Value $c"
 )
 if exist "%ROOT_DIR%re-wor\sandbox\sandbox.hlsl" (
     copy /y "%ROOT_DIR%re-wor\sandbox\sandbox.hlsl" "%STAGING_DIR%\sandbox\" >nul

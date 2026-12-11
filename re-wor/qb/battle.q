@@ -1930,9 +1930,10 @@ endscript
 // =============================================================================
 hook update_game_rule_box is_game_rule_playable game_rules_choose_rule_set GuitarEvent_StarSequenceBonus star_power_activate competitive_main_enter competitive_main_exit band_lobby_check_continue_private_competitive band_lobby_satisfy_min_players band_lobby_continue_vs band_lobby_start_public_matchmaking songlist_continue ui_create_play_song_spawned competitive_song_started GuitarEvent_HitNotes GuitarEvent_MissedNote
 
-// nota acertada / fallada: vida de batalla
+// nota acertada / fallada: vida de batalla y cuenta de los solos
 script GuitarEvent_HitNotes
     re_orig_GuitarEvent_HitNotes <...>
+    re_solo_nota <...> good = 1                 // secciones de solo (qb/solos.q)
     if ($re_battle_active = 1)
         re_battle_player_note player = <player> good = 1
     endif
@@ -1940,6 +1941,9 @@ endscript
 
 script GuitarEvent_MissedNote extended_miss = 0
     re_orig_GuitarEvent_MissedNote <...>
+    if (<extended_miss> = 0)
+        re_solo_nota <...> good = 0             // secciones de solo (qb/solos.q)
+    endif
     if ($re_battle_active = 1)
         if (<extended_miss> = 0)
             re_battle_player_note player = <player> good = 0

@@ -1,0 +1,129 @@
+# Ficha de World Tour: la de referencia. Las demas heredan de esta y solo dicen en que se diferencian.
+nombre = "Guitar Hero World Tour"
+tema = "GH_WorldTour"
+prefijo = "wt"
+# escenarios que solo tiene este juego: sirven para reconocer la carpeta
+reconocer = ["z_wedding", "z_heaven", "z_wonderland", "z_vegas", "z_whitebox", "z_board_room"]
+
+# textos del disco por su clave: salen en el idioma del juego
+[idiomas]
+entrada = "71da7fc7"            # PULSA UN BOTÓN PARA DARLE CAÑA
+lista = "a01b0e62"              # Repertorio
+
+# plano = 1: los menus no usan el escenario 3D (juegos/<id>/wt_ui.q y wt_front.q)
+[menu]
+plano = 0
+
+# Colores que los scripts ponen a las filas. fx.foco = lo que se hace ademas al enfocar una fila de una lista de WoR (<id>)
+[colores]
+fila = "[ 150 150 150 255 ]"            # avisos y pausa
+fila_no = "[ 90 90 90 255 ]"            # opcion que no se puede elegir
+fila_oscura = "[ 10 10 10 255 ]"        # opciones de 'no superada'
+foco = "[ 255 255 255 255 ]"            # con la letra de fuego
+creador = "[ 150 140 120 255 ]"
+emergente = "[ 160 155 145 255 ]"
+sala = "[ 110 98 80 255 ]"
+opcion = "[ 84 72 66 255 ]"             # menu de una cancion en la lista
+opcion_foco = "[ 170 12 10 255 ]"
+estrella = "[ 255 215 0 255 ]"          # resultados
+[fx]
+foco = ""
+sin_foco = ""
+
+[sala]
+filas = 5                               # opciones a la vista en cada recuadro
+frente = [1.0, 0.0, 0.0]                # hacia donde miran los musicos (su camara)
+al_crear = ""                           # con la sala recien creada
+al_actualizar = ""                      # al rehacer las opciones de un recuadro (<submenu_index>, <submenu_data>, <array_size>)
+letra = "fontgrid_text_a6"               # opciones de cada recuadro: sin foco y con el
+letra_foco = "fontgrid_text_a6_fire"
+color_foco = "[ 255 255 255 255 ]"
+
+[creador]
+perfiles = [186.0, 240.0]               # cuantos rockeros propios hay
+
+[aviso]
+al_crear = ""                           # lo que se hace con un aviso recien creado (dialog_box_desc_id)
+
+# Lista de canciones: %t titulo, %a artista, %y ano (_ano: canciones que lo traen). \\c = color de la paleta del juego
+[lista]
+fila = '\\L%t \\c9%a'
+fila_ano = '\\L%t \\c9%a, %y'
+foco = '\\L%t: \\cD%a'
+foco_ano = '\\L%t: \\cD%a, %y'
+al_crear = ""                           # lo que se hace con la pantalla recien creada (songlist)
+alto_foco = 120                         # alto de la fila elegida
+menu_cancion = ""                       # al anadir una opcion al menu de una cancion
+icono_fila = ""                         # icono del juego de la cancion: fila normal y elegida
+icono_foco = ""
+foco_props = "setlist_info_title_artist_wrap_alpha = 0.0"
+# lo que se mueve al bajar por la lista (<off>)
+fondo = "songlist :SE_SetProps wt_bg_pos = ((0.0, -360.0) + <off>) wt_bg_l_pos = ((-640.0, -360.0) + <off>) wt_bg_r_pos = ((640.0, -360.0) + <off>) time = 0.1"
+
+# Medidores durante la cancion
+[hud]
+al_multiplicar = ""                     # al cambiar el multiplicador (<multiplier>, <star_power_used>)
+solo = [-20.0, 402.0]
+banda = [-76.0, 8.0]
+bombilla_solo = 0.3             # escala de las bombillas de poder estelar en la plantilla de un jugador
+
+# El escenario 3D del menu. Las superficies son las texturas donde se dibujan los menus (clave de su ruta .dds).
+[escenario]
+zona = "z_soundcheck"
+hueco = "Z_Screenshot"                          # zona de WoR cuyo sitio ocupa (ver zona.py)
+# globales de particulas que WoR no tiene; sus texturas ya estan en zones/global.pak.xen de WoR
+particulas = ["gp_fx_soundcheck_frontfog_01", "gp_fx_soundcheck_frontfog_02", "gp_fx_fe_fireworks_sparklerocq",
+              "gp_fx_fe_fireworks_sparklerocket_top_01", "gp_fx_fe_fireworks_sparklerocket_smoke_01",
+              "gp_fx_fe_fireworks_sparklerocket_smoke_02"]
+plantillas = ["viewport_guitarist", "viewport_drummer", "viewport_bassist", "menu_frontend", "menu_item"]
+
+[escenario.superficies]
+principal = "0xb1efb12d"        # Alpha_texture1.dds, la pantalla grande
+guitarrista = "0x733e156c"      # Alpha_texture_guitarist.dds, la espalda de cada rockero
+bateria = "0x8becae33"          # Alpha_texture_drummer.dds
+bajista = "0xe33c1a5c"          # Alpha_texture_basist.dds
+
+# posicion y giro (cuaternion) de cada camara del menu
+[camaras.principal]
+pos = [-28.344543, 0.476313, 7.195768]
+giro = [-0.00072, -0.99706, -0.07604]
+[camaras.opciones]
+pos = [-27.1004, 0.273817, 4.85]
+giro = [-0.002024, 0.995042, 0.097255]
+[camaras.mano_a_mano]
+pos = [-29.75, -0.05, 5.2]
+giro = [-0.00072, -0.99706, -0.07604]
+[camaras.descargas]
+pos = [-28.0003, 0.086454, 3.45351]
+giro = [-0.00375, 0.996232, 0.064155]
+[camaras.sala]
+pos = [0.444145, 1.67508, 5.6426]
+giro = [0.091444, -0.749002, 0.105756]
+
+# Pantalla de carga: el video y donde se escriben los textos, en pixeles de 1280x720.
+[carga]
+video = "MOVIES/BIK/loading_flipbook.bik.xen"
+texto_s = 0.6                                       # cuando entran los textos: la etiqueta ya esta puesta
+color = "[ 128 64 64 255 ]"
+pos = [180.0, 220.0]
+tam = [400.0, 200.0]
+escala = 0.6
+pos_pie = [209.0, 616.0]
+tam_pie = [350.0, 34.0]
+escala_pie = 0.6
+letra_pie = "fontgrid_text_a8"
+color_pie = "[ 0 0 0 215 ]"
+sombra = ""
+bucle = "no_looping"                                # vacio = el video se repite
+ajuste_pie = ""                                     # mas propiedades del texto "Cargando"
+# el ejecutable sigue moviendo el video mientras el juego esta parado cargando (carga.py, animacion()); vacio = no
+declara = ""
+al_empezar = ""
+al_poner = ""
+minimo_s = 0.0                                      # al lanzar una cancion se ve al menos esto (o el video entero)
+consejos = ["c9b742d3", "1b249d67", "c2870c9f", "bbd1accf", "95c81309", "5b00d2a3", "3fbe71a3", "f1b5a49c", "61524e4f",
+            "2b35e0ea", "118abab2", "25ed2967"]
+
+# animacion al ganar la cancion (wt_victoria.q): manos (World Tour), alas (Smash Hits), brazo (Metallica)
+[victoria]
+estilo = "manos"

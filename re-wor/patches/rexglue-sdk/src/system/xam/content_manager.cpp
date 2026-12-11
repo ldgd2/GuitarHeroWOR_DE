@@ -10,6 +10,7 @@
  */
 
 #include <array>
+#include <atomic>
 #include <cstring>
 #include <queue>
 #include <string>
@@ -77,7 +78,7 @@ static const char* kGameUserContentDirName = "profile";
 
 static const char* kGameContentHeaderDirName = "Headers";
 
-static int content_device_id_ = 0;
+static std::atomic<int> content_device_id_{0};
 
 ContentPackage::ContentPackage(KernelState* kernel_state, const std::string_view root_name,
                                const XCONTENT_AGGREGATE_DATA& data,
@@ -96,7 +97,12 @@ ContentPackage::ContentPackage(KernelState* kernel_state, const std::string_view
 
 ContentPackage::~ContentPackage() {
   auto fs = kernel_state_->file_system();
-  fs->UnregisterSymbolicLink(root_name_ + ":");
+  const std::string link = root_name_ + ":";
+  std::string current_target;
+  if (fs->FindSymbolicLink(link, current_target) &&
+      rex::string::utf8_equal_case(current_target, device_path_)) {
+    fs->UnregisterSymbolicLink(link);
+  }
   fs->UnregisterDevice(device_path_);
 }
 
@@ -331,14 +337,14 @@ X_RESULT ContentManager::CreateContent(const std::string_view root_name, uint64_
   if (!std::filesystem::create_directories(package_path)) {
     return X_ERROR_ACCESS_DENIED;
   }
-  auto package = ResolvePackage(root_name, xuid, data);
-  assert_not_null(package);
 
   {
     auto global_lock = global_critical_region_.Acquire();
     if (open_packages_.count(string::string_key_case(root_name))) {
       return X_ERROR_ALREADY_EXISTS;
     }
+    auto package = ResolvePackage(root_name, xuid, data);
+    assert_not_null(package);
     open_packages_.insert({string::string_key_case::create(root_name), package.release()});
   }
   return X_ERROR_SUCCESS;
@@ -358,19 +364,19 @@ X_RESULT ContentManager::OpenContent(const std::string_view root_name, uint64_t 
   if (!std::filesystem::exists(package_path)) {
     return X_ERROR_FILE_NOT_FOUND;
   }
-  auto package = ResolvePackage(root_name, xuid, data);
-  assert_not_null(package);
-  package->LoadPackageLicenseMask(ResolvePackageHeaderPath(
-      data.file_name(), xuid, kernel_state_->title_id(), data.content_type));
-  content_license = package->GetPackageLicense();
-  if (content_license == 0 && data.content_type == XContentType::kMarketplaceContent) {
-    content_license = 0xFFFFFFFF;  // DLC extraido/local sin cabecera STFS: se considera con licencia
-  }
 
   {
     auto global_lock = global_critical_region_.Acquire();
     if (open_packages_.count(string::string_key_case(root_name))) {
       return X_ERROR_ALREADY_EXISTS;
+    }
+    auto package = ResolvePackage(root_name, xuid, data);
+    assert_not_null(package);
+    package->LoadPackageLicenseMask(ResolvePackageHeaderPath(
+        data.file_name(), xuid, kernel_state_->title_id(), data.content_type));
+    content_license = package->GetPackageLicense();
+    if (content_license == 0 && data.content_type == XContentType::kMarketplaceContent) {
+      content_license = 0xFFFFFFFF;  // DLC extraido/local sin cabecera STFS: se considera con licencia
     }
     open_packages_.insert({string::string_key_case::create(root_name), package.release()});
   }
@@ -378,16 +384,13 @@ X_RESULT ContentManager::OpenContent(const std::string_view root_name, uint64_t 
 }
 
 X_RESULT ContentManager::CloseContent(const std::string_view root_name) {
-  ContentPackage* package = nullptr;
-  {
-    auto global_lock = global_critical_region_.Acquire();
-    // Some games use different casing between Create and Close (e.g. "save" vs "SAVE")
-    auto it = open_packages_.find(string::string_key_case(root_name));
-    if (it == open_packages_.end()) {
-      return X_ERROR_FILE_NOT_FOUND;
-    }
-    package = DetachPackage(it);
+  auto global_lock = global_critical_region_.Acquire();
+  // Some games use different casing between Create and Close (e.g. "save" vs "SAVE")
+  auto it = open_packages_.find(string::string_key_case(root_name));
+  if (it == open_packages_.end()) {
+    return X_ERROR_FILE_NOT_FOUND;
   }
+  ContentPackage* package = DetachPackage(it);
   delete package;
   return X_ERROR_SUCCESS;
 }
@@ -456,15 +459,12 @@ X_RESULT ContentManager::DeleteContent(uint64_t xuid, const XCONTENT_AGGREGATE_D
 }
 
 X_RESULT ContentManager::UnmountContent(uint64_t xuid, const XCONTENT_AGGREGATE_DATA& data) {
-  ContentPackage* package = nullptr;
-  {
-    auto global_lock = global_critical_region_.Acquire();
-    auto it = FindOpenPackageByData(data);
-    if (it == open_packages_.end()) {
-      return X_ERROR_FILE_NOT_FOUND;
-    }
-    package = DetachPackage(it);
+  auto global_lock = global_critical_region_.Acquire();
+  auto it = FindOpenPackageByData(data);
+  if (it == open_packages_.end()) {
+    return X_ERROR_FILE_NOT_FOUND;
   }
+  ContentPackage* package = DetachPackage(it);
   delete package;
   return X_ERROR_SUCCESS;
 }
@@ -472,15 +472,14 @@ X_RESULT ContentManager::UnmountContent(uint64_t xuid, const XCONTENT_AGGREGATE_
 X_RESULT ContentManager::UnmountAndDeleteContent(uint64_t xuid,
                                                  const XCONTENT_AGGREGATE_DATA& data) {
   // Unmount phase: tolerant of not-mounted state
-  ContentPackage* package = nullptr;
   {
     auto global_lock = global_critical_region_.Acquire();
     auto it = FindOpenPackageByData(data);
     if (it != open_packages_.end()) {
-      package = DetachPackage(it);
+      ContentPackage* package = DetachPackage(it);
+      delete package;
     }
   }
-  delete package;
 
   // Delete phase: remove package directory and .header file
   auto package_path = ResolvePackagePath(xuid, data);
@@ -544,8 +543,10 @@ ContentManager::FindOpenPackageByData(const XCONTENT_AGGREGATE_DATA& data) {
 ContentPackage* ContentManager::DetachPackage(
     std::unordered_map<string::string_key_case, ContentPackage*,
                        string::string_key_case::Hash>::iterator it) {
-  CloseOpenedFilesFromContent(it->first.view());
   ContentPackage* package = it->second;
+  if (package) {
+    CloseOpenedFilesFromDevice(package->device_path());
+  }
   open_packages_.erase(it);
   return package;
 }
@@ -564,23 +565,32 @@ std::filesystem::path ContentManager::GetOpenPackagePath(const std::string_view 
   return it->second->package_path();
 }
 
-void ContentManager::CloseOpenedFilesFromContent(const std::string_view root_name) {
-  // TODO(Gliniak): Cleanup this code to care only about handles
-  // related to provided content
+void ContentManager::CloseOpenedFilesFromDevice(const std::string_view device_path) {
+  if (device_path.empty()) {
+    return;
+  }
+
   const std::vector<object_ref<XFile>> all_files_handles =
       kernel_state_->object_table()->GetObjectsByType<XFile>(XObject::Type::File);
 
-  std::string resolved_path = "";
-  kernel_state_->file_system()->FindSymbolicLink(std::string(root_name) + ':', resolved_path);
-
   for (const object_ref<XFile>& file : all_files_handles) {
-    std::string file_path = file->entry()->absolute_path();
-    bool is_file_inside_content = rex::string::utf8_starts_with(file_path, resolved_path);
-
-    if (is_file_inside_content) {
+    if (!file || !file->entry()) {
+      continue;
+    }
+    const std::string& file_path = file->entry()->absolute_path();
+    if (rex::string::utf8_starts_with_case(file_path, device_path)) {
       file->ReleaseHandle();
     }
   }
+}
+
+void ContentManager::CloseOpenedFilesFromContent(const std::string_view root_name) {
+  std::string resolved_path;
+  if (!kernel_state_->file_system()->FindSymbolicLink(std::string(root_name) + ':', resolved_path) ||
+      resolved_path.empty()) {
+    return;
+  }
+  CloseOpenedFilesFromDevice(resolved_path);
 }
 
 static X_RESULT ExtractEntry(rex::filesystem::Entry* entry,

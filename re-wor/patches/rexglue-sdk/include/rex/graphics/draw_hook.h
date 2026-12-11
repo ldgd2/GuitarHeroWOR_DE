@@ -74,6 +74,11 @@ struct DrawHooks {
   const float* constants = nullptr;    // b0
   uint32_t constant_count = 0;         // <= 256
   uint32_t particle_instances = 0;
+  // LUT 3D de color (t1 en la pasada): lut_size^3 texeles RGBA8, indice (b * n + g) * n + r. Sin ella (lut_size 0)
+  // la pasada enlaza una identidad. Cambiar lut_version hace que el SDK la vuelva a subir.
+  const uint8_t* lut = nullptr;
+  uint32_t lut_size = 0;
+  uint32_t lut_version = 0;
   void (*before_pass)(const SandboxPassInfo& info) = nullptr;   // ultima oportunidad de ajustar constants
   GpuStats stats;   // lo escribe el SDK
 };

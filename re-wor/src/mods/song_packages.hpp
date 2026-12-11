@@ -17,6 +17,8 @@
 #include <utility>
 #include <vector>
 
+#include "mods/game_icons.hpp"
+
 namespace re_wor::mods {
 
 struct SongPackage {
@@ -48,11 +50,13 @@ std::filesystem::path BuildSongPak(const SongPackage& s, const std::filesystem::
 std::string ObjectsToEdfx(const SongPackage& s);
 
 // Lista de canciones. base: "qb.pak.xen", "qb.pab.xen", "qs*.pak.xen" -> archivo que se usaria ahora.
+// Cada juego (icons/juegos.toml) es una fuente de la lista, con su icono en re_icons.pak.xen.
 // Devuelve los archivos nuevos (vacio = todas las canciones estaban ya). before_write(n) se llama si va a cambiar la
 // lista respecto a la ultima vez, antes de escribir nada (para copiar la partida).
 std::map<std::string, std::filesystem::path> RegisterSongs(
     const std::vector<SongPackage>& songs, const std::map<std::string, std::filesystem::path>& base,
     const std::filesystem::path& cache, const std::filesystem::path& order_file,
-    const std::function<void(size_t)>& before_write, const Log& log);
+    const std::function<void(size_t)>& before_write, const Log& log, const std::filesystem::path& icons = {},
+    const DecodePng& decode = {});
 
 }  // namespace re_wor::mods

@@ -36,7 +36,9 @@
 
 #include "core/crash_handler.hpp"
 #include "de/edfx.hpp"
+#include "de/qb_bridge.hpp"
 #include "de/render_sandbox.hpp"
+#include "de/shader_packs.hpp"
 #include "generated/re_wor_pch.h"
 
 extern "C" void sub_825090D0(PPCContext& __restrict ctx, uint8_t* base);  // ScreenFX_AddFXInstance
@@ -923,6 +925,59 @@ void HueMatrix(float h, float R[3][3]) {
 
 }  // namespace
 
+// ---------------------------------------------------------------------------------------------------------
+// Estilo visual (mods/shaders/<Juego>, shader_packs.hpp): el post-proceso de otro juego de la saga. Los efectos los
+// crea el juego al cargar el escenario o cambiar de perfil (TOD_Proxim_Update_LightFX_Viewport, Venue_ScreenFX), asi
+// que se revisan cada medio segundo: solo se apagan (on = 0, sin tocar sus parametros), nunca se crean. Al volver a
+// Warriors of Rock el propio juego los rehace con su perfil actual (TOD_Proxim_Reapply_LightFX).
+constexpr uint32_t k_texture = 0x7D99F28D;
+struct StyleInst { const char* name; const char* type; };
+constexpr StyleInst kAo{"Ambient_Occlusion", "ambientocclusion"}, kToneMap{"Tone_Map", "tonemap"};
+
+bool InstanceExists(PPCContext& ctx, uint8_t* base, uint32_t name) {
+  Arena ar = StackArena(0x200);
+  Params ex(base, ar);
+  ex.Key(k_viewport, k_bg_viewport);
+  ex.Key(k_name, name);
+  uint32_t r = 0;
+  return CallCFunc(sub_82509360, ctx, base, ex, &r) && r != 0;
+}
+
+void SwitchOff(PPCContext& ctx, uint8_t* base, const StyleInst& in, bool tonemap) {
+  const uint32_t name = QbKey(in.name);
+  if (!InstanceExists(ctx, base, name)) return;
+  Arena ar = StackArena(0x400);
+  Params p(base, ar);
+  p.Key(k_viewport, k_bg_viewport);
+  p.Key(k_name, name);
+  p.Key(k_scefName, name);
+  p.Key(k_type, QbKey(in.type));
+  p.Int(k_on, 0);
+  if (tonemap) p.Str(k_texture, "tex\\LUTs\\lut_default_dnc.dds");   // como LightShow_DisableToneMap
+  CallCFunc(sub_82509178, ctx, base, p);
+}
+
+void TickStyle(PPCContext& ctx, uint8_t* base) {
+  static uint32_t applied = 0;
+  static bool touched = false;
+  static int frame = 0;
+  const auto st = shader_packs::Current();
+  const bool changed = st->version != applied;
+  if (!changed && ++frame % 30) return;
+  frame = 0;
+  if (changed) {
+    applied = st->version;
+    if (touched) {   // el estilo anterior apago efectos del juego: que los rehaga con su perfil
+      qb_bridge::ExecuteScriptQuiet("TOD_Proxim_Reapply_LightFX");
+      touched = false;
+      TRACE("[Estilo] efectos del escenario rehechos por el juego");
+    }
+  }
+  if (g_faults.load() > 8) return;
+  if (!st->ambient_occlusion) { SwitchOff(ctx, base, kAo, false); touched = true; }
+  if (!st->wor_tonemap) { SwitchOff(ctx, base, kToneMap, true); touched = true; }
+}
+
 uint32_t StyleFor(uint32_t key) {
   const auto it = g_styles.find(key);
   return it == g_styles.end() ? 0 : it->second;
@@ -934,6 +989,7 @@ void Tick(PPCContext& ctx, uint8_t* base) {
   uint32_t stage_node = FindNode(base, k_bg_viewport);
   if (!stage_node) stage_node = FindNode(base, 0);
   TickObjects(ctx, base, has_stage || stage_node != 0);
+  if (has_stage) TickStyle(ctx, base);
   const auto fx = edfx::ActiveFxNow();
   TickSplit(ctx, base, fx, stage_node);
   if (!has_stage) return;

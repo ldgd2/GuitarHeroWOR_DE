@@ -28,6 +28,11 @@ int re_ctl_cmd = 0      // ultima pulsacion (re-wor la lee y la pone a 0)
 int re_ctl_gen = 0      // generacion de opciones del menu invisible: re_ctl_end quita las de vistas anteriores
 int re_ctl_hl_idx = -1  // opcion con el foco
 
+// Colores y letras del panel. Un tema de interfaz (mods/ui) puede envolver este script para darle los suyos.
+script re_ctl_estilo
+    return fondo = [ 12 9 8 255 ] fondo_alpha = 0.9 acento = [ 216 181 117 255 ] panel = [ 40 33 27 255 ] texto = [ 235 230 220 255 ] texto2 = [ 190 182 170 255 ] gris = [ 165 158 148 255 ] foco_texto = [ 22 17 12 255 ] foco_sub = [ 50 40 30 255 ] letra_titulo = fontgrid_title_a1 letra = fontgrid_text_A1
+endscript
+
 script re_ctl_open
     Change re_gfx_active = 2
     generic_event_choose state = UIstate_options_facebook
@@ -108,6 +113,7 @@ endscript
 // ---------------------------------------------------------------- panel
 // Coordenadas de pantalla del juego: 1280 x 720.
 script re_ctl_make_panel
+    re_ctl_estilo
     CreateScreenElement {
         type = ContainerElement
         parent = root_window
@@ -123,20 +129,20 @@ script re_ctl_make_panel
         dims = (1280, 720)
         pos = (640, 360)
         just = [ center center ]
-        rgba = [ 12 9 8 255 ]
-        alpha = 0.9
+        rgba = <fondo>
+        alpha = <fondo_alpha>
         z_priority = 50
     }
     CreateScreenElement {
         type = TextElement
         parent = re_ctl_panel
         id = re_ctl_title
-        font = fontgrid_title_a1
+        font = <letra_titulo>
         text = "Controls"
         scale = 0.7
         pos = (80, 62)
         just = [ left center ]
-        rgba = [ 216 181 117 255 ]
+        rgba = <acento>
         z_priority = 53
     }
     CreateScreenElement {
@@ -146,7 +152,7 @@ script re_ctl_make_panel
         dims = (1120, 2)
         pos = (640, 96)
         just = [ center center ]
-        rgba = [ 216 181 117 255 ]
+        rgba = <acento>
         alpha = 0.7
         z_priority = 51
     }
@@ -163,6 +169,7 @@ endscript
 // una pieza nueva al final de re_ctl_items: se crean solo cuando una vista las necesita y no se borran hasta
 // salir de la pantalla
 script re_ctl_new_item
+    re_ctl_estilo
     CreateScreenElement {
         type = ContainerElement
         parent = re_ctl_items
@@ -179,41 +186,41 @@ script re_ctl_new_item
         dims = (10, 10)
         pos = (0, 0)
         just = [ left top ]
-        rgba = [ 40 33 27 255 ]
+        rgba = <panel>
         alpha = 0
         z_priority = 52
     }
     CreateScreenElement {
         type = TextElement
         parent = <item>
-        font = fontgrid_text_A1
+        font = <letra>
         text = ""
         scale = 0.42
         pos = (0, 0)
         just = [ left center ]
-        rgba = [ 235 230 220 255 ]
+        rgba = <texto>
         z_priority = 55
     }
     CreateScreenElement {
         type = TextElement
         parent = <item>
-        font = fontgrid_title_a1
+        font = <letra_titulo>
         text = ""
         scale = 0.5
         pos = (0, 0)
         just = [ center center ]
-        rgba = [ 235 230 220 255 ]
+        rgba = <texto>
         z_priority = 55
     }
     CreateScreenElement {
         type = TextElement
         parent = <item>
-        font = fontgrid_text_A1
+        font = <letra>
         text = ""
         scale = 0.36
         pos = (0, 0)
         just = [ center center ]
-        rgba = [ 190 182 170 255 ]
+        rgba = <texto2>
         z_priority = 55
     }
     CreateScreenElement {
@@ -431,9 +438,10 @@ script re_ctl_item_now idx = 0 x = 0 y = 0 w = 100 h = 30 style = 0 text = "" su
     mid_y = ((0.0, 0.5) * <h>)
     center = (((0.5, 0.0) * <w>) + ((0.0, 0.5) * <h>))
     // apagado todo; cada estilo enciende lo suyo
-    (<p> [ 0 ]) :SE_SetProps dims = <size> alpha = 0 rgba = [ 40 33 27 255 ]
-    (<p> [ 1 ]) :SE_SetProps text = "" rgba = [ 235 230 220 255 ]
-    (<p> [ 2 ]) :SE_SetProps text = "" rgba = [ 235 230 220 255 ]
+    re_ctl_estilo
+    (<p> [ 0 ]) :SE_SetProps dims = <size> alpha = 0 rgba = <panel>
+    (<p> [ 1 ]) :SE_SetProps text = "" rgba = <texto>
+    (<p> [ 2 ]) :SE_SetProps text = "" rgba = <texto>
     (<p> [ 3 ]) :SE_SetProps text = ""
     (<p> [ 4 ]) :SE_SetProps alpha = 0
     (<p> [ 5 ]) :SE_SetProps alpha = 0
@@ -460,11 +468,11 @@ script re_ctl_item_now idx = 0 x = 0 y = 0 w = 100 h = 30 style = 0 text = "" su
             (<p> [ 2 ]) :SE_SetProps text = <text> scale = 0.5 pos = <center>
         case 3
             // titulo de seccion (dorado) con su raya
-            (<p> [ 1 ]) :SE_SetProps text = <text> scale = 0.5 rgba = [ 216 181 117 255 ] pos = <mid_y>
-            (<p> [ 0 ]) :SE_SetProps dims = (((1.0, 0.0) * <w>) + (0.0, 2.0)) pos = ((0.0, 1.0) * <h>) rgba = [ 216 181 117 255 ] alpha = 0.45
+            (<p> [ 1 ]) :SE_SetProps text = <text> scale = 0.5 rgba = <acento> pos = <mid_y>
+            (<p> [ 0 ]) :SE_SetProps dims = (((1.0, 0.0) * <w>) + (0.0, 2.0)) pos = ((0.0, 1.0) * <h>) rgba = <acento> alpha = 0.45
         case 4
             // texto gris
-            (<p> [ 1 ]) :SE_SetProps text = <text> scale = 0.4 rgba = [ 165 158 148 255 ] pos = <mid_y>
+            (<p> [ 1 ]) :SE_SetProps text = <text> scale = 0.4 rgba = <gris> pos = <mid_y>
         case 5
             // imagen sola, con su texto debajo
             if GotParam img
@@ -515,13 +523,14 @@ script re_ctl_paint item = none on = 0
     integer_value = 0
     <item> :Obj_GetIntegerTag tag_name = re_ctl_style
     style = <integer_value>
+    re_ctl_estilo
     if (<on> = 1)
-        (<children> [ 0 ]) :SE_SetProps rgba = [ 216 181 117 255 ] alpha = 0.92
-        (<children> [ 1 ]) :SE_SetProps rgba = [ 22 17 12 255 ]
-        (<children> [ 2 ]) :SE_SetProps rgba = [ 22 17 12 255 ]
-        (<children> [ 3 ]) :SE_SetProps rgba = [ 50 40 30 255 ]
+        (<children> [ 0 ]) :SE_SetProps rgba = <acento> alpha = 0.92
+        (<children> [ 1 ]) :SE_SetProps rgba = <foco_texto>
+        (<children> [ 2 ]) :SE_SetProps rgba = <foco_texto>
+        (<children> [ 3 ]) :SE_SetProps rgba = <foco_sub>
     else
-        (<children> [ 0 ]) :SE_SetProps rgba = [ 40 33 27 255 ]
+        (<children> [ 0 ]) :SE_SetProps rgba = <panel>
         if (<style> = 0)
             (<children> [ 0 ]) :SE_SetProps alpha = 0
         elseif (<style> = 1)
@@ -529,9 +538,9 @@ script re_ctl_paint item = none on = 0
         else
             (<children> [ 0 ]) :SE_SetProps alpha = 0.85
         endif
-        (<children> [ 1 ]) :SE_SetProps rgba = [ 235 230 220 255 ]
-        (<children> [ 2 ]) :SE_SetProps rgba = [ 235 230 220 255 ]
-        (<children> [ 3 ]) :SE_SetProps rgba = [ 190 182 170 255 ]
+        (<children> [ 1 ]) :SE_SetProps rgba = <texto>
+        (<children> [ 2 ]) :SE_SetProps rgba = <texto>
+        (<children> [ 3 ]) :SE_SetProps rgba = <texto2>
     endif
 endscript
 

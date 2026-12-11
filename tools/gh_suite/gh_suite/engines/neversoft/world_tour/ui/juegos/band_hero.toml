@@ -1,0 +1,41 @@
+# Band Hero. Es del mismo motor que Warriors of Rock: sus plantillas van enteras, completadas con lo que tocan los
+# scripts de WoR (fusion.py). Su aspecto, scripts y menus estan en juegos/band_hero/.
+nombre = "Band Hero"
+tema = "GH_BandHero"
+prefijo = "bh"
+hereda = "world_tour"
+reconocer = ["z_awardshow", "z_cabo", "z_centralpark", "z_mall", "z_paris", "z_tokyo"]
+
+[idiomas]
+entrada = ""
+lista = ""
+
+# pantalla de carga de Band Hero: el cartel de neon de uno de sus locales, al azar (venue_load_*.bik.xen, 4 s). Se ve
+# una vez y se queda en el cartel, como en el juego. generic_load y venue_load_cairo no: son los mismos de GH5.
+# El juego no tiene consejos
+[carga]
+video = "movies/venue_load_awardshow.bik.xen"
+videos = [
+    "movies/venue_load_cabo.bik.xen", "movies/venue_load_centralpark.bik.xen", "movies/venue_load_gorge.bik.xen",
+    "movies/venue_load_hypersphere.bik.xen", "movies/venue_load_madrid.bik.xen", "movies/venue_load_mall.bik.xen",
+    "movies/venue_load_montreux.bik.xen", "movies/venue_load_paris.bik.xen", "movies/venue_load_space.bik.xen",
+    "movies/venue_load_tokyo.bik.xen", "movies/venue_load_wormhole.bik.xen",
+]
+texto_s = 0.3
+color = "[ 245 230 255 255 ]"
+pos = [470.0, 440.0]
+tam = [640.0, 120.0]
+escala = 0.8
+pos_pie = [960.0, 640.0]
+tam_pie = [260.0, 44.0]
+escala_pie = 0.5
+letra_pie = "bh_title_a1"
+color_pie = "[ 255 210 240 255 ]"
+sombra = ""
+bucle = ""
+minimo_s = 2.0
+ajuste_pie = "fit_width = #0xd87251d6 fit_height = #0x044f94fb"
+declara = "int re_wt_loading_video = 0"
+al_empezar = "Change re_wt_loading_video = 0"
+al_poner = ""
+consejos = []

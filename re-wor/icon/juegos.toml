@@ -1,0 +1,124 @@
+# Juegos de las canciones: cada uno es una categoria de la lista y tiene su icono. Los usan todos los temas.
+#
+#   id       nombre interno: la textura es re_ico_<id>
+#   nombre   titulo de la categoria
+#   wor      nombre interno que le da Warriors of Rock: la categoria usa su titulo, ya traducido
+#   icono    PNG de esta carpeta, cuadrado (se ajusta a 128x128)
+#   alias    otras formas de escribirlo en el campo `game` de una cancion. No cuentan mayusculas, espacios ni signos
+#
+# Una cancion sin `game` va a Custom. Con un `game` que no esta aqui sale una categoria con ese nombre, y su icono es
+# <nombre_en_minusculas>.png si esta en esta carpeta, o el de Custom.
+
+[[juego]]
+id = "gh6"
+wor = "gh6"
+nombre = "Guitar Hero: Warriors of Rock"
+icono = "warriors_of_rock.png"
+alias = ["GHWoR", "Warriors of Rock", "Guitar Hero 6"]
+
+[[juego]]
+id = "gh6dlc"
+nombre = "GH WOR DLC"
+icono = "warriors_of_rock.png"
+alias = ["GHWoR DLC", "Warriors of Rock DLC", "Guitar Hero: Warriors of Rock DLC"]
+
+[[juego]]
+id = "gh5"
+wor = "gh5"
+nombre = "Guitar Hero 5"
+icono = "guitar_hero_5.png"
+alias = ["GH5"]
+
+[[juego]]
+id = "bh"
+wor = "gh5_1"
+nombre = "Band Hero"
+icono = "band_hero.png"
+alias = ["BH"]
+
+[[juego]]
+id = "ghwt"
+wor = "gh4"
+nombre = "Guitar Hero World Tour"
+icono = "world_tour.png"
+alias = ["GHWT", "World Tour", "Guitar Hero 4"]
+
+[[juego]]
+id = "ghm"
+wor = "gh4_1"
+nombre = "Guitar Hero: Metallica"
+icono = "metallica.png"
+alias = ["GHM", "Metallica"]
+
+[[juego]]
+id = "ghsh"
+nombre = "GH Smash Hits"
+icono = "smash_hits.png"
+alias = ["GHSH", "Smash Hits", "Guitar Hero: Smash Hits", "Guitar Hero: Greatest Hits", "Greatest Hits", "GHGH"]
+
+[[juego]]
+id = "ghvh"
+wor = "gh4_3"
+nombre = "Guitar Hero: Van Halen"
+icono = "van_halen.png"
+alias = ["GHVH", "Van Halen"]
+
+[[juego]]
+id = "gh1"
+nombre = "Guitar Hero"
+icono = "guitar_hero_1.png"
+alias = ["GH1", "Guitar Hero 1", "Guitar Hero I"]
+
+[[juego]]
+id = "gh2"
+nombre = "Guitar Hero II"
+icono = "guitar_hero_2.png"
+alias = ["GH2", "Guitar Hero 2"]
+
+[[juego]]
+id = "gh80s"
+nombre = "Guitar Hero: Rocks the 80s"
+icono = "rocks_the_80s.png"
+alias = ["GH80s", "Guitar Hero Encore: Rocks the 80s", "Rocks the 80s"]
+
+[[juego]]
+id = "gh3"
+nombre = "Guitar Hero III"
+icono = "guitar_hero_3.png"
+alias = ["GH3", "Guitar Hero 3", "Guitar Hero III: Legends of Rock", "Legends of Rock"]
+
+[[juego]]
+id = "gha"
+nombre = "Guitar Hero: Aerosmith"
+icono = "aerosmith.png"
+alias = ["GHA", "Aerosmith"]
+
+[[juego]]
+id = "rb1"
+nombre = "Rock Band"
+icono = "rock_band_1.png"
+alias = ["RB", "RB1", "Rock Band 1"]
+
+[[juego]]
+id = "rb2"
+nombre = "Rock Band 2"
+icono = "rock_band_2.png"
+alias = ["RB2"]
+
+[[juego]]
+id = "rb3"
+nombre = "Rock Band 3"
+icono = "rock_band_3.png"
+alias = ["RB3"]
+
+[[juego]]
+id = "rb4"
+nombre = "Rock Band 4"
+icono = "rock_band_4.png"
+alias = ["RB4"]
+
+[[juego]]
+id = "custom"
+nombre = "Custom"
+icono = "custom.png"
+alias = ["Customs", "Clone Hero"]

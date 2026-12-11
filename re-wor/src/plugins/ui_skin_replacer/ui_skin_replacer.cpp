@@ -85,10 +85,8 @@ void UiSkinReplacer::Initialize(const std::filesystem::path& theme_path) {
   std::vector<std::filesystem::path> candidates = {
       theme_path / "skin_pack.bin",
       theme_path.parent_path().parent_path() / "mods" / "ui" / current_theme_ / "skin_pack.bin",
-      re_wor::core::get_base_directory() / "mods" / "ui" / current_theme_ / "skin_pack.bin",
-      re_wor::core::get_base_directory().parent_path() / "mods" / "ui" / current_theme_ / "skin_pack.bin",
-      std::filesystem::current_path() / "mods" / "ui" / current_theme_ / "skin_pack.bin",
-      std::filesystem::current_path().parent_path() / "mods" / "ui" / current_theme_ / "skin_pack.bin"
+      re_wor::core::get_mods_directory() / "ui" / current_theme_ / "skin_pack.bin",
+      std::filesystem::current_path() / "mods" / "ui" / current_theme_ / "skin_pack.bin"
   };
 
   for (const auto& pack_file : candidates) {

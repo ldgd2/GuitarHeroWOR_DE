@@ -140,16 +140,18 @@ struct GraphicsConfig {
   // Imagen: post-proceso propio en la pasada sandbox, solo el escenario (la autopista y el HUD no se tocan)
   float bloom = 0.0f;                       // 0..1 resplandor de las luces fuertes
   float glow = 0.0f;                        // 0..1 resplandor suave (umbral bajo)
-  float brightness = 0.0f;                  // -1..1
-  float contrast = 0.0f;                    // -1..1
-  float saturation = 0.0f;                  // -1..1
-  float vignette = 0.0f;                    // 0..1
-  float grain = 0.0f;                       // 0..1 grano de pelicula
+  // El color (brillo, contraste, saturacion), la vineta y el grano no son ajustes del jugador: son del post-proceso
+  // de cada cancion (.edfx) y del estilo visual (mods/shaders).
   float blur = 0.0f;                        // 0..1 desenfoque suave del escenario
   // Publico (qb/crowd.q): 0 ninguno, 1 bajo (filas 3D de delante), 2 medio (publico 2D del fondo), 3 alto (original)
   int crowd = 3;
   // Humo, niebla y particulas (qb/options_graphics.q): 0 optimizado (culling agresivo en planos abiertos), 1 medio, 2 alto, 3 ultra
   int particles = 0;
+  // Entradas de famosos (qb/entradas.q): la cancion que trae una hace la entrada y pone a sus famosos en la banda
+  bool celeb_intros = true;
+  // Paquete de shaders (mods/shaders/<carpeta>): materiales y shaders de otro juego de la saga. "" = Warriors of Rock.
+  // Options > Graphics > Shaders; requiere reiniciar.
+  std::string shaders;
   // Presets de calidad. No tocan la resolucion ni la pantalla: solo AA, filtrado, post-proceso y cache.
   void ApplyPreset(int p) {
     static const struct { bool msaa, fxaa; int aniso; bool post; int cache; int crowd; int part; } k[4] = {
@@ -174,9 +176,7 @@ struct GraphicsConfig {
     return 4;
   }
   bool LookActive() const {
-    return bloom > 0.001f || glow > 0.001f || vignette > 0.001f || grain > 0.001f || blur > 0.001f ||
-           brightness * brightness > 1e-6f ||
-           contrast * contrast > 1e-6f || saturation * saturation > 1e-6f;
+    return bloom > 0.001f || glow > 0.001f || blur > 0.001f;
   }
 };
 

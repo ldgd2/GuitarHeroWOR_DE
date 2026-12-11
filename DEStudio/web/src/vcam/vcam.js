@@ -11,7 +11,7 @@ import { api, changed, emit, pushUndo, S } from '../core/state.js';
 import { newShot, worldPose } from '../camera/shots.js';
 import { keepRendering, mon, onAfterMonitor, onFrame, progCam } from '../viewport/scene.js';
 import { seek, setPlaying } from '../ui/playback.js';
-import { CAP, onCapMsg } from '../capture/capture.js';
+import { CAP, onCapMsg, onMicMsg } from '../capture/capture.js';
 
 // Enganches para que otro modulo (el editor de keyframes) reciba la grabacion en su copia de la toma
 // en vez de en el proyecto: target() -> objeto con forma de toma, before() antes de grabar, after() al acabar.
@@ -37,15 +37,17 @@ export async function vcamConnect() {
   ws.binaryType = 'arraybuffer';
   VCAM.ws = ws;
   ws.onopen = () => { VCAM.editor = true; VCAM.error = ''; ui(); };
-  ws.onclose = () => { VCAM.editor = VCAM.phone = false; if (VCAM.rec) stopRec(); VCAM.live = false; VCAM.ws = null; ui(); setTimeout(vcamConnect, 3000); };
+  ws.onclose = () => { VCAM.editor = VCAM.phone = false; if (VCAM.rec) stopRec(); VCAM.live = false; onMicMsg({ type: 'micmode', on: false }); VCAM.ws = null; ui(); setTimeout(vcamConnect, 3000); };
   ws.onmessage = ev => { if (typeof ev.data === 'string') try { onMsg(JSON.parse(ev.data)); } catch { /* mensaje roto */ } };
 }
 
 function onMsg(m) {
   if (typeof m.type === 'string' && m.type.startsWith('cap')) { onCapMsg(m); return; }
+  if (typeof m.type === 'string' && m.type.startsWith('mic')) { onMicMsg(m); return; }
   if (m.type === 'link') {
     VCAM.phone = !!m.phone;
-    if (!m.phone) { if (VCAM.rec) stopRec(); VCAM.live = false; onCapMsg({ type: 'capmode', mode: null }); }
+    if (!m.phone) { if (VCAM.rec) stopRec(); VCAM.live = false; onCapMsg({ type: 'capmode', mode: null }); onMicMsg({ type: 'micmode', on: false }); }
+    else if (m.mic === false) { onMicMsg({ type: 'micmode', on: false }); }
     ui();
   }
   else if (m.type === 'pose') VCAM.pose = { q: m.q || [0, 0, 0, 1], p: m.p || [0, 0, 0], zoom: m.zoom || 1 };

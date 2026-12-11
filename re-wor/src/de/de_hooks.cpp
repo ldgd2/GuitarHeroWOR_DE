@@ -6,6 +6,7 @@
 //  simbolos y estos hooks se omiten.)
 // =============================================================================
 
+#include "de/shader_packs.hpp"
 #include "de/de_hooks.hpp"
 
 #include <atomic>
@@ -665,6 +666,7 @@ extern "C" REX_FUNC(sub_82400540) {
     ctx.r3.u64 = 0;
     return;
   }
+  re_wor::de::shader_packs::ScanPakEntries(base, ctx.r4.u32);   // estilos visuales: luces de los escenarios
   __imp__sub_82400540(ctx, base);
 }
 

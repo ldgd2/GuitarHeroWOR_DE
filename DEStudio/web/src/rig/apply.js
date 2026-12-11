@@ -1,12 +1,12 @@
 // Vista previa de la captura en el visor (band.js llama a esto despues de posar cada musico) y horneado de la
 // captura a claves por hueso para el .ska. Las dos cosas usan las mismas funciones del rig: lo que ves es lo que
 // se exporta.
-import { bodyAt, bodyNow, bodyWeights, CAP, capCfg, capKind, faceAt, faceNow } from '../capture/capture.js';
+import { bodyAt, bodyNow, bodyWeights, CAP, capCfg, capKind, faceAt, faceNow, PHONE_MIC } from '../capture/capture.js';
 import * as THREE from 'three';
 import { applyBodyRig, BODY_BONES, BODY_KEYED, IK_T, placeIkTargets } from './bodyRig.js';
 import { applyFaceRig, applyHeadRig, FACE_BONES, FB } from './faceRig.js';
 import { HAND_BONES } from './handRig.js';
-import { MIC_BONES } from './micRig.js';
+import { applyPhoneMicPreview, MIC_BONES } from './micRig.js';
 import { HAND_OFF } from '../capture/channels.js';
 import { S } from '../core/state.js';
 
@@ -44,6 +44,8 @@ export function applyCapture(role, c, at = null, only = null) {
       resetBones(c, BODY_BONES);
       applyBodyRig(c, lm, bc, S.proj.capture?.body?.neutral);
       if (w) blendBack(c, pre, w);
+    } else if (at === null && role === 'vocalist' && PHONE_MIC.on && PHONE_MIC.cal && !S.playing) {
+      applyPhoneMicPreview(c, PHONE_MIC, bc);
     }
   }
   const fc = { ...capCfg('face'), role };

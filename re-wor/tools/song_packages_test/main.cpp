@@ -1,10 +1,13 @@
 // Prueba de las canciones en carpeta (src/mods/song_packages.cpp) sin abrir el juego.
 //   song_packages_test scan  <mods>                        lista las canciones y sus errores
-//   song_packages_test list  <mods> <carpeta pak> <cache>  registra la lista partiendo de <carpeta pak>/qb.pak.xen...
+//   song_packages_test list  <mods> <carpeta pak> <cache> [icon]  registra la lista partiendo de <carpeta pak>/qb.pak.xen...
 //   song_packages_test edfx  <mods> <id>                   data.q traducido
 //   song_packages_test pak   <mods> <id> <cache>           pak con los modelos dentro
 // tools/wtde2wor/tests/test_song_packages.py lo compara con las herramientas de Python.
 #include <iostream>
+
+#define STB_IMAGE_IMPLEMENTATION
+#include <stb_image.h>
 
 #include "mods/song_packages.hpp"
 
@@ -34,7 +37,15 @@ int main(int argc, char** argv) {
       const auto out = RegisterSongs(
           songs, base, cache, cache / "orden.txt",
           [](size_t n) { std::cout << "copia de la partida (" << n << " nuevas)\n"; },
-          [](const std::string& m) { std::cout << m << "\n"; });
+          [](const std::string& m) { std::cout << m << "\n"; }, argc > 5 ? fs::path(argv[5]) : fs::path(),
+          [](const Bytes& f, int& w, int& h) {
+            std::vector<uint8_t> out;
+            if (uint8_t* px = stbi_load_from_memory(f.data(), static_cast<int>(f.size()), &w, &h, nullptr, 4)) {
+              out.assign(px, px + size_t(w) * h * 4);
+              stbi_image_free(px);
+            }
+            return out;
+          });
       std::cout << out.size() << " archivos\n";
       return 0;
     }

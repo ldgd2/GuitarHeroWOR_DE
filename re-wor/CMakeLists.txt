@@ -64,6 +64,8 @@ set(REWOR_SOURCES
     src/de/gfx_options.cpp
     src/de/controls_menu.cpp
     src/de/visual_menu.cpp
+    src/de/shader_packs.cpp
+    src/de/postfx_looks.cpp
     src/de/frame_pacing.cpp
     src/de/engine_fixes.cpp
     src/de/save_compat.cpp
@@ -73,6 +75,8 @@ set(REWOR_SOURCES
     src/de/battle_input.cpp
     src/de/ui3d.cpp
     src/de/loading_anim.cpp
+    src/mods/game_icons.cpp
+    src/de/startup_controls.cpp
     src/de/wui_vm.cpp
     src/de/wui_stdlib.cpp
     src/de/native_fx.cpp
@@ -111,6 +115,8 @@ set(REWOR_SOURCES
     src/diagnostics/hang_watchdog.cpp
     src/mods/mod_vfs.cpp
     src/mods/qb_data.cpp
+    src/mods/mod_preloader.cpp
+    src/mods/virtual_cas.cpp
     src/mods/song_packages.cpp
     src/mods/song_objects.cpp
     src/mods/vfs_mod_loader.cpp
@@ -258,13 +264,22 @@ elseif(REWOR_QB_SOURCES)
     message(WARNING "No se encontro Python 3: los scripts de qb/ (menu Options > Graphics) no se compilaran")
 endif()
 
+# Iconos de los juegos de la lista de canciones (icon/juegos.toml): el juego los lee junto al ejecutable
+add_custom_target(re_wor_icon ALL
+    COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different ${CMAKE_CURRENT_SOURCE_DIR}/icon ${CMAKE_CURRENT_BINARY_DIR}/icon)
+add_dependencies(re_wor re_wor_icon)
+
 # Prueba de las canciones en carpeta (mods/songs) sin abrir el juego. cmake --build . --target song_packages_test
 add_executable(song_packages_test EXCLUDE_FROM_ALL
     tools/song_packages_test/main.cpp
     src/mods/qb_data.cpp
+    src/mods/game_icons.cpp
+    src/mods/mod_preloader.cpp
+    src/mods/virtual_cas.cpp
     src/mods/song_packages.cpp
     src/mods/song_objects.cpp)
-target_include_directories(song_packages_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_include_directories(song_packages_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/src
+    ${REXSDK_DIR}/thirdparty/stb)
 target_link_libraries(song_packages_test PRIVATE rex::core)
 
 # Herramienta fuera de linea del render nativo (docs/RENDER_NATIVO.md, fase 1): traduce los shaders de la 360

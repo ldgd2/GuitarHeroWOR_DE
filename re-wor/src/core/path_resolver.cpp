@@ -327,26 +327,17 @@ std::filesystem::path get_assets_directory() {
 }
 
 std::filesystem::path get_mods_directory() {
-  std::error_code ec;
-  auto base_mods = get_base_directory() / "mods";
-  if (std::filesystem::is_directory(base_mods, ec)) {
-    return base_mods;
-  }
-  auto exe_mods = get_executable_directory() / "mods";
-  if (std::filesystem::is_directory(exe_mods, ec)) {
-    return exe_mods;
-  }
-  return base_mods;
+  return get_executable_directory() / "mods";
 }
 
 std::filesystem::path get_user_directory() {
   // pruebas: otra carpeta de partidas, para no tocar la de verdad
   if (const char* dir = std::getenv("REWOR_USER_DIR"); dir && *dir) return dir;
-  return get_base_directory() / "user";
+  return get_executable_directory() / "user";
 }
 
 std::filesystem::path get_cache_directory() {
-  return get_base_directory() / "cache";
+  return get_executable_directory() / "cache";
 }
 
 }  // namespace re_wor::core

@@ -143,16 +143,7 @@ std::mutex& Mutex() {
 }
 
 std::filesystem::path ConfigPath() {
-  std::error_code ec;
-  auto exe_cfg = re_wor::core::get_executable_directory() / "re_wor_de.toml";
-  if (std::filesystem::exists(exe_cfg, ec)) {
-    return exe_cfg;
-  }
-  auto base_cfg = re_wor::core::get_base_directory() / "re_wor_de.toml";
-  if (std::filesystem::exists(base_cfg, ec)) {
-    return base_cfg;
-  }
-  return exe_cfg;
+  return re_wor::core::get_executable_directory() / "re_wor_de.toml";
 }
 
 void Load() {
@@ -317,14 +308,11 @@ void Load() {
       rf("sharpness", g.sharpness, 0, 1);
       rf("bloom", g.bloom, 0, 1);
       rf("glow", g.glow, 0, 1);
-      rf("brightness", g.brightness, -1, 1);
-      rf("contrast", g.contrast, -1, 1);
-      rf("saturation", g.saturation, -1, 1);
-      rf("vignette", g.vignette, 0, 1);
-      rf("grain", g.grain, 0, 1);
       rf("blur", g.blur, 0, 1);
       g.crowd = std::clamp(static_cast<int>((*gfx)["crowd"].value_or(g.crowd)), 0, 3);
       g.particles = std::clamp(static_cast<int>((*gfx)["particles"].value_or(g.particles)), 0, 3);
+      g.shaders = (*gfx)["shaders"].value_or(g.shaders);
+      g.celeb_intros = (*gfx)["celeb_intros"].value_or(g.celeb_intros);
       g.window_mode = std::clamp(g.window_mode, 0, 2);
       g.refresh_hz = std::clamp(g.refresh_hz, 30, 240);
     }
@@ -419,14 +407,11 @@ bool Save() {
                   {"show_fps", c.graphics.show_fps},
                   {"bloom", static_cast<double>(c.graphics.bloom)},
                   {"glow", static_cast<double>(c.graphics.glow)},
-                  {"brightness", static_cast<double>(c.graphics.brightness)},
-                  {"contrast", static_cast<double>(c.graphics.contrast)},
-                  {"saturation", static_cast<double>(c.graphics.saturation)},
-                  {"vignette", static_cast<double>(c.graphics.vignette)},
-                  {"grain", static_cast<double>(c.graphics.grain)},
                   {"blur", static_cast<double>(c.graphics.blur)},
                   {"crowd", c.graphics.crowd},
-                  {"particles", c.graphics.particles}};
+                  {"particles", c.graphics.particles},
+                  {"celeb_intros", c.graphics.celeb_intros},
+                  {"shaders", c.graphics.shaders}};
 
   toml::table hotkeys{{"panel", c.hotkeys.panel},
                       {"fullscreen", c.hotkeys.fullscreen},

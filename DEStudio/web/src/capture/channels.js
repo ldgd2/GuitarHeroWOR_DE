@@ -72,6 +72,8 @@ export const MIC_OFF = LM_COUNT * 4 + 128;
 // [262..264] desplazamiento por el escenario (camara del PC): centro de las caderas en la imagen (x, y, 0..1) y ancho
 // de hombros en la imagen (0 = sin dato). El rig lo pasa a metros con la calibracion.
 export const ROOT_OFF = MIC_OFF + 2;
-export const BODY_FULL = ROOT_OFF + 3;
+// [265..269] microfono del telefono (giroscopio): peso activo (0..1) + cuaternion [qx, qy, qz, qw] en marco del personaje
+export const MIC_POSE_OFF = ROOT_OFF + 3;
+export const BODY_FULL = MIC_POSE_OFF + 5;
 // puntos de la mano: muneca 0; pulgar 1-4, indice 5-8, corazon 9-12, anular 13-16, menique 17-20 (base -> punta)
 export const HAND_FINGERS = [[5, 6, 7, 8], [9, 10, 11, 12], [13, 14, 15, 16], [17, 18, 19, 20], [1, 2, 3, 4]];

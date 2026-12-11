@@ -33,7 +33,7 @@ title = "Mi canción"
 artist = "Mi grupo"
 year = 2026
 duration = 215                  # segundos
-game = "Guitar Hero World Tour" # opcional: grupo con el que sale en la lista
+game = "Guitar Hero World Tour" # opcional: su apartado y su icono en la lista; sin él va a Custom
 genre = "rock"                  # opcional
 singer = "female"               # opcional: male o female
 author = "quién hizo el mod"    # opcional
@@ -46,6 +46,9 @@ vocals = 5
 drums = 7
 band = 6
 ```
+
+`game` decide el apartado de la canción en la lista. Los nombres conocidos, con su icono, están en `icon/juegos.toml`, junto
+al juego; un nombre que no esté ahí crea un apartado nuevo con el icono de Custom.
 
 Obligatorios: `format`, `id`, `title`, `duration`, el `.pak` y los cuatro `.fsb`. El `id` no se puede repetir ni cambiar
 después: la partida guarda los récords con él.
@@ -103,6 +106,21 @@ Los `fx` son los de DE Studio: `flash`, `strobe`, `lightning`, `flicker`, `vigne
 Sin `dur`, dura hasta el final. Los cambios en `data.q` se ven al reiniciar el juego; con `live_reload` (más abajo),
 en unos segundos. Añadir un modelo nuevo necesita reiniciar siempre. Los errores salen en `re_wor_trace.log` con la línea.
 
+### Filtros de otros juegos (`mods/postfx/`)
+
+Los perfiles de post-proceso de Smash Hits y World Tour que Warriors of Rock no tiene (blanco y negro con grano,
+sepia, manchas y rayas de película, turquesa y rosa...) están en `mods/postfx/<juego>.toml`. Cada tabla es un filtro y
+se usa como cualquier `fx`, con su nombre:
+
+```
+fx        type = sh_metal_bw_grainy  t = 30  dur = 12  amount = 1
+```
+
+En el `.edfx` de DE Studio es igual (`fx sh_metal_inkblotch <ms> <duración> <intensidad>`) y se anima con `fk`. Las
+canciones convertidas de Metallica o Smash Hits que llaman a los scripts `TOD_Proxim_Apply_*` (p. ej.
+`TOD_Proxim_Apply_BW_Grainy`) también funcionan: cada script pone su filtro y `TOD_Proxim_Remove_MetallicaFX` lo
+quita. Para sacar los de otro juego: `gh_suite convert shaders RUTA_DEL_JUEGO`.
+
 ## Shader: `shader/*.hlsl`
 
 Un solo archivo con esta función. Se aplica a la imagen del escenario (no al traste) mientras suena la canción:
@@ -130,6 +148,7 @@ eligen en el menú.
 |---|---|
 | World Tour, Smash Hits, Metallica, Van Halen (Xbox 360) | `python tools/convert_ghwt.py --src RUTA/DATA` |
 | Personalizada de GHWT: Definitive Edition | suelta su carpeta aquí, en `mods/songs/`, y abre el juego con `run_game.bat` |
+| DLC oficiales de Warriors of Rock | `python tools/convert_wor_dlc.py CARPETA_DE_LOS_DLC` → `GH_WOR_DLC/` |
 | Canción nueva | DE Studio |
 
 Probados con su disco: World Tour y Smash Hits. Metallica y Van Halen usan los mismos formatos, pero no se han probado.

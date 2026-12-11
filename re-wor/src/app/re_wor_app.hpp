@@ -22,6 +22,8 @@ class ReWorApp : public rex::ReXApp {
 
   void OnCreateDialogs(rex::ui::ImGuiDrawer* imgui) override;
 
+  void LaunchModule() override;
+
   void OnGuestThreadExit(rex::system::XThread* thread) override;
 
   void OnShutdown() override;

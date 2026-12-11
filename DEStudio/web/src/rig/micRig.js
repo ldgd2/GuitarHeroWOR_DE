@@ -8,7 +8,7 @@
 // a la boca lo esta sujetando; abierta lo ha soltado) y el pie se pone delante de la boca del personaje, a su
 // altura. Entre "en el pie" y "en la mano" se pasa suave (el valor de agarre va de 0 a 1).
 import * as THREE from 'three';
-import { MIC_OFF } from '../capture/channels.js';
+import { BODY_FULL, MIC_OFF, MIC_POSE_OFF } from '../capture/channels.js';
 import { gripAround } from './handRig.js';
 
 export const MIC_BONES = [122, 123, 124, 125];
@@ -25,7 +25,8 @@ const STAND_Q = {
 const MOUTH_OFF = new THREE.Vector3(0, 0.12, 0.15);
 
 const rq = new THREE.Quaternion(), pq = new THREE.Quaternion(), wq = new THREE.Quaternion(), hq = new THREE.Quaternion(),
-  v = new THREE.Vector3(), sp = new THREE.Vector3(), hp = new THREE.Vector3(), sq = new THREE.Quaternion();
+  gq = new THREE.Quaternion(), v = new THREE.Vector3(), sp = new THREE.Vector3(), hp = new THREE.Vector3(), sq = new THREE.Quaternion();
+const PREVIEW_LM = new Array(BODY_FULL).fill(0);
 
 function setWorld(bone, pos, quat) {
   bone.parent.updateMatrixWorld(true);
@@ -41,7 +42,7 @@ export function prepareMic(c) {
   c.micHead = c.root.worldToLocal(c.bones[6].getWorldPosition(new THREE.Vector3()));
 }
 
-// cuanto agarra cada mano en este fotograma (cfg.mic: 'auto' usa lo detectado; 'L' / 'R' / 'stand' lo fuerzan)
+// cuanto agarra cada mano en este fotograma (cfg.mic: 'auto'/'phone' usa lo detectado; 'L' / 'R' / 'stand' lo fuerzan)
 export function micGrip(lm, cfg) {
   const m = cfg.mic || 'auto';
   if (m === 'R') return { L: 0, R: 1 };
@@ -70,13 +71,35 @@ export function applyMic(c, lm, cfg, hands = {}) {
     len += M.y - c.root.worldToLocal(B[125].getWorldPosition(v)).y;
   }
   B[125].getWorldPosition(sp); B[125].getWorldQuaternion(sq);
-  // mano: el agarre del juego sobre la palma que lo sujeta
+  // mano: el agarre del juego sobre la palma que lo sujeta (+ giroscopio del telefono si esta activo)
   const g = micGrip(lm, cfg), side = g.R >= g.L ? 'R' : 'L', w = Math.max(g.L, g.R);
   if (w <= 0.001) return;
   const palm = B[side === 'R' ? 14 : 10]; if (!palm) return;
   palm.updateMatrixWorld(true);
   hp.copy(side === 'R' ? GRIP_P : GRIP_PL).applyMatrix4(palm.matrixWorld);
   palm.getWorldQuaternion(hq).multiply(side === 'R' ? GRIP_Q : GRIP_QL);
+  const mp = lm.length >= MIC_POSE_OFF + 5 ? lm[MIC_POSE_OFF] : 0;
+  const gyroBlend = cfg.micGyro ?? 0.85;
+  if (mp > 0.001 && gyroBlend > 0.001) {
+    gq.set(lm[MIC_POSE_OFF + 1], lm[MIC_POSE_OFF + 2], lm[MIC_POSE_OFF + 3], lm[MIC_POSE_OFF + 4]);
+    if (gq.lengthSq() > 1e-6) {
+      gq.normalize();
+      wq.copy(rq).multiply(gq);
+      hq.slerp(wq, Math.min(1, mp) * gyroBlend);
+    }
+  }
   setWorld(B[125], sp.lerp(hp, w), sq.slerp(hq, w));
   if (!hands[side]) gripAround(c, side, B[125].getWorldPosition(v), Math.min(1, w * 1.5));
+}
+
+// Vista previa en vivo del telefono en modo microfono incluso antes de activar la captura de cuerpo
+export function applyPhoneMicPreview(c, phoneMic, cfg) {
+  if (!phoneMic?.on || !phoneMic.cal || cfg.mic === 'none' || cfg.mic === 'stand') return;
+  if (!c.micHead) prepareMic(c);
+  const side = phoneMic.hand === 'L' ? 'L' : 'R';
+  PREVIEW_LM[MIC_OFF] = side === 'L' ? phoneMic.w : 0;
+  PREVIEW_LM[MIC_OFF + 1] = side === 'R' ? phoneMic.w : 0;
+  PREVIEW_LM[MIC_POSE_OFF] = phoneMic.w;
+  for (let i = 0; i < 4; i++) PREVIEW_LM[MIC_POSE_OFF + 1 + i] = phoneMic.q[i];
+  applyMic(c, PREVIEW_LM, cfg, {});
 }

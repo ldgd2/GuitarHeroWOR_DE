@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "gh-suite"
+version = "0.1.0"
+description = "Suite modular polimorfica por familia de motor (GH3, World Tour, GH5/WoR, DJ Hero) para importar, exportar y convertir recursos."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = ["Pillow>=10.0"]
+
+[project.scripts]
+gh-suite = "gh_suite.cli.app:main"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["gh_suite*"]

@@ -47,7 +47,7 @@ int64_t Now() {
 
 void Scan() {
   std::error_code ec;
-  for (const auto& theme : std::filesystem::directory_iterator(core::get_base_directory() / "mods" / "ui", ec)) {
+  for (const auto& theme : std::filesystem::directory_iterator(core::get_mods_directory() / "ui", ec)) {
     const auto dir = theme.path() / "carga";
     if (!std::filesystem::is_directory(dir, ec)) continue;
     for (const auto& f : std::filesystem::directory_iterator(dir, ec)) {

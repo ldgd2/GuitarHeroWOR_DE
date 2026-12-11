@@ -52,6 +52,12 @@ bool VirtualFileSystem::UnregisterDevice(const std::string_view path) {
 bool VirtualFileSystem::RegisterSymbolicLink(const std::string_view path,
                                              const std::string_view target) {
   auto global_lock = global_critical_region_.Acquire();
+  auto it = std::find_if(symlinks_.begin(), symlinks_.end(), [&](const auto& s) {
+    return rex::string::utf8_equal_case(path, s.first);
+  });
+  if (it != symlinks_.end()) {
+    symlinks_.erase(it);
+  }
   symlinks_.insert({std::string(path), std::string(target)});
   REXFS_DEBUG("Registered symbolic link: {} => {}", path, target);
 
@@ -73,6 +79,7 @@ bool VirtualFileSystem::UnregisterSymbolicLink(const std::string_view path) {
 }
 
 bool VirtualFileSystem::FindSymbolicLink(const std::string_view path, std::string& target) {
+  auto global_lock = global_critical_region_.Acquire();
   auto it = std::find_if(symlinks_.cbegin(), symlinks_.cend(), [&](const auto& s) {
     return rex::string::utf8_starts_with_case(path, s.first);
   });

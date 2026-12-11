@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import json
 import secrets
 import socket
 import struct
@@ -32,6 +33,7 @@ class Peer:
         self.sock, self.role, self.addr = sock, role, addr
         self.lock = threading.Lock()
         self.alive = True
+        self.mode = "cam"   # cam | cap | mic
 
     def send(self, data: bytes | str) -> bool:
         if isinstance(data, str):
@@ -61,8 +63,17 @@ class Peer:
             pass
 
 
-peers: dict[str, Peer | None] = {"editor": None, "phone": None}
+editor_peer: Peer | None = None
+phone_peers: list[Peer] = []
 peers_lock = threading.Lock()
+mic_state: dict = {
+    "on": False,
+    "cal": False,
+    "held": False,
+    "hand": "auto",
+    "h": 0.0,
+    "floor": None,
+}
 
 
 def _recv_exact(sock: socket.socket, n: int) -> bytes:
@@ -91,18 +102,73 @@ def _read_frame(sock: socket.socket):
     return op, data
 
 
-def _other(role: str) -> Peer | None:
-    with peers_lock:
-        return peers["phone" if role == "editor" else "editor"]
-
-
 def _status():
     with peers_lock:
-        ed, ph = peers["editor"], peers["phone"]
-    msg = '{"type":"link","editor":%s,"phone":%s}' % ("true" if ed else "false", "true" if ph else "false")
-    for p in (ed, ph):
-        if p:
-            p.send(msg)
+        ed = editor_peer
+        phs = list(phone_peers)
+        mic_on = any(p.mode == "mic" for p in phs)
+        if not mic_on:
+            mic_state["on"] = False
+            mic_state["held"] = False
+        ms = dict(mic_state)
+    msg = json.dumps({
+        "type": "link",
+        "editor": bool(ed),
+        "phone": bool(phs),
+        "phones": len(phs),
+        "mic": mic_on,
+    })
+    if ed:
+        ed.send(msg)
+        if mic_on:
+            ed.send(json.dumps({"type": "micstate", **ms}))
+    for p in phs:
+        p.send(msg)
+
+
+def _track_phone_msg(me: Peer, text: str):
+    if '"mic' not in text and '"capmode' not in text:
+        return
+    try:
+        m = json.loads(text)
+    except Exception:
+        return
+    t = m.get("type")
+    if t == "micmode":
+        on = bool(m.get("on"))
+        me.mode = "mic" if on else "cam"
+        with peers_lock:
+            mic_state["on"] = on
+            if not on:
+                mic_state["held"] = False
+        _status()
+    elif t == "miccal":
+        st = m.get("state")
+        with peers_lock:
+            if st == "done":
+                mic_state["cal"] = True
+                mic_state["held"] = False
+                mic_state["h"] = 0.0
+                if isinstance(m.get("floor"), dict):
+                    mic_state["floor"] = m["floor"]
+                print(f"[vcam] microfono calibrado en el piso ({me.addr[0]})")
+            elif st in ("waiting", "calibrating"):
+                mic_state["cal"] = False
+                mic_state["held"] = False
+    elif t == "mic":
+        with peers_lock:
+            me.mode = "mic"
+            mic_state["on"] = True
+            if "cal" in m:
+                mic_state["cal"] = bool(m["cal"])
+            if "held" in m:
+                mic_state["held"] = bool(m["held"])
+            if "hand" in m:
+                mic_state["hand"] = m["hand"]
+            if "h" in m:
+                mic_state["h"] = float(m["h"])
+    elif t == "capmode":
+        me.mode = "cap" if m.get("mode") else "cam"
 
 
 def _handshake(sock: socket.socket, addr):
@@ -139,6 +205,7 @@ def _handshake(sock: socket.socket, addr):
 
 
 def _client(sock: socket.socket, addr):
+    global editor_peer
     sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
     try:
         role = _handshake(sock, addr)
@@ -148,10 +215,18 @@ def _client(sock: socket.socket, addr):
         sock.close()
         return
     me = Peer(sock, role, addr)
+    old_peers: list[Peer] = []
     with peers_lock:
-        old = peers[role]
-        peers[role] = me
-    if old:
+        if role == "editor":
+            if editor_peer:
+                old_peers.append(editor_peer)
+            editor_peer = me
+        else:
+            # mismo telefono reconectando: reemplaza el socket anterior; otro telefono distinto puede convivir (ej. cuerpo + micro)
+            old_peers = [p for p in phone_peers if p.addr[0] == addr[0]]
+            phone_peers[:] = [p for p in phone_peers if p.addr[0] != addr[0]]
+            phone_peers.append(me)
+    for old in old_peers:
         old.close()
     print(f"[vcam] conectado: {role} desde {addr[0]}")
     _status()
@@ -165,17 +240,43 @@ def _client(sock: socket.socket, addr):
                     sock.sendall(struct.pack("!BB", 0x8A, len(data)) + data)
                 continue
             if op in (0x1, 0x2):
-                other = _other(role)
-                if other:
-                    other.send(data.decode("utf-8", "replace") if op == 0x1 else data)
+                if role == "phone":
+                    if op == 0x1:
+                        text = data.decode("utf-8", "replace")
+                        _track_phone_msg(me, text)
+                        with peers_lock:
+                            ed = editor_peer
+                        if ed:
+                            ed.send(text)
+                    else:
+                        with peers_lock:
+                            ed = editor_peer
+                        if ed:
+                            ed.send(data)
+                else:
+                    payload = data.decode("utf-8", "replace") if op == 0x1 else data
+                    with peers_lock:
+                        targets = list(phone_peers)
+                    for p in targets:
+                        if op == 0x2 and p.mode == "mic":
+                            continue   # el telefono en modo micro no necesita los JPEG del monitor
+                        p.send(payload)
     except (OSError, ConnectionError, struct.error):
         pass
     finally:
+        was_mic = me.mode == "mic"
         with peers_lock:
-            if peers[role] is me:
-                peers[role] = None
+            if role == "editor":
+                if editor_peer is me:
+                    editor_peer = None
+            else:
+                if me in phone_peers:
+                    phone_peers.remove(me)
+            ed = editor_peer
         me.close()
-        print(f"[vcam] desconectado: {role}")
+        print(f"[vcam] desconectado: {role} ({addr[0]})")
+        if was_mic and ed:
+            ed.send(json.dumps({"type": "micmode", "on": False}))
         _status()
 
 
@@ -230,5 +331,15 @@ def start(port: int = PORT) -> bool:
 
 def info() -> dict:
     with peers_lock:
-        ph = peers["phone"]
-    return {"port": PORT, "pin": PIN, "ips": lan_ips(), "started": _started, "phone": bool(ph)}
+        n_phones = len(phone_peers)
+        ms = dict(mic_state)
+    return {
+        "port": PORT,
+        "pin": PIN,
+        "ips": lan_ips(),
+        "started": _started,
+        "phone": n_phones > 0,
+        "phones": n_phones,
+        "mic": bool(ms["on"]),
+        "mic_calibrated": bool(ms["cal"]),
+    }

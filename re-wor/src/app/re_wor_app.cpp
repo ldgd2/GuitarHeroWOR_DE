@@ -4,6 +4,7 @@
 #include "core/timer_resolution.hpp"
 #include "hooks/init/crt_init.hpp"
 #include "integrations/discord/discord_rpc.hpp"
+#include "mods/mod_preloader.hpp"
 #include "mods/mod_vfs.hpp"
 #include "mods/vfs_mod_loader.hpp"
 #include "memory/memory_heaps.hpp"
@@ -17,6 +18,7 @@
 #include "de/edfx.hpp"
 #include "de/ui3d.hpp"
 #include "de/loading_anim.hpp"
+#include "de/startup_controls.hpp"
 #include "de/battle_input.hpp"
 #include "de/render_sandbox.hpp"
 #include "de/d3d_tap.hpp"
@@ -86,10 +88,6 @@ std::optional<rex::PathConfig> ReWorApp::OnFinalizePaths(
   // Garantizar que game_data_root NUNCA esté vacío
   if (paths.game_data_root.empty() || !std::filesystem::is_directory(paths.game_data_root)) {
     paths.game_data_root = re_wor::core::get_assets_directory();
-    std::error_code ec;
-    if (!std::filesystem::is_directory(paths.game_data_root, ec)) {
-      std::filesystem::create_directories(paths.game_data_root, ec);
-    }
   }
 
   if (paths.user_data_root.empty()) {
@@ -297,14 +295,14 @@ void ReWorApp::OnPostSetup() {
 
   // Inicializar cargador VFS 5-tier y expansión de memoria a 4GB
   re_wor::mods::ModLoaderConfig mod_cfg;
-  auto base_dir = re_wor::core::get_base_directory();
+  auto mods_dir = re_wor::core::get_mods_directory();
   auto assets_dir = re_wor::core::get_assets_directory();
-  mod_cfg.baked_data_path = base_dir / "mods" / "baked" / "data";
-  mod_cfg.raw_data_path = base_dir / "mods" / "raw" / "data";
-  mod_cfg.song_mods_path = base_dir / "mods" / "song";
-  mod_cfg.characters_mods_path = base_dir / "mods" / "characters";
-  mod_cfg.venues_mods_path = base_dir / "mods" / "venues";
-  mod_cfg.base_mods_path = base_dir / "mods";
+  mod_cfg.baked_data_path = mods_dir / "baked" / "data";
+  mod_cfg.raw_data_path = mods_dir / "raw" / "data";
+  mod_cfg.song_mods_path = mods_dir / "song";
+  mod_cfg.characters_mods_path = mods_dir / "characters";
+  mod_cfg.venues_mods_path = mods_dir / "venues";
+  mod_cfg.base_mods_path = mods_dir;
   mod_cfg.pak_mods_path = assets_dir / "data" / "pak" / "mods";
   mod_cfg.pak_mods_characters_path = assets_dir / "data" / "pak" / "mods" / "characters";
   mod_cfg.pak_mods_song_path = assets_dir / "data" / "pak" / "mods" / "song";
@@ -313,6 +311,7 @@ void ReWorApp::OnPostSetup() {
   mod_cfg.assets_path = assets_dir;
 
   re_wor::mods::InitializeVFSModLoader(runtime(), mod_cfg);
+  re_wor::mods::PreloadAllMods(mods_dir);
 
   // Inicializar orquestador de Entrada unificada (Guitarras, Baterías, Bajo, Micrófono, Gamepad)
   re_wor::input::InputManager::Instance().Initialize(runtime());
@@ -356,7 +355,7 @@ void ReWorApp::OnPostSetup() {
     active_theme = re_wor::de::Get().game.ui_theme;
   }
   if (!active_theme.empty()) {
-    auto theme_dir = re_wor::core::get_base_directory() / "mods" / "ui" / active_theme;
+    auto theme_dir = re_wor::core::get_mods_directory() / "ui" / active_theme;
     re_wor::plugins::UiSkinReplacer::Instance().Initialize(theme_dir);
   }
 
@@ -480,6 +479,18 @@ void ReWorApp::OnCreateDialogs(rex::ui::ImGuiDrawer* imgui) {
   window()->SetFullscreen(re_wor::de::Get().graphics.window_mode > 0);
   TRACE("[Graficos] ventana: modo " << re_wor::de::Get().graphics.window_mode << ", resolucion '"
         << re_wor::de::Get().graphics.resolution << "'");
+}
+
+void ReWorApp::LaunchModule() {
+  if (re_wor::de::StartupControlsDialog::NeedsSetup() && imgui_drawer()) {
+    TRACE("[StartupControls] Jugador 1 sin teclado ni mando configurado -> esperando configuracion antes de lanzar el juego");
+    re_wor::de::StartupControlsDialog::Open(imgui_drawer(), runtime(), [this]() {
+      TRACE("[StartupControls] Controles guardados -> lanzando el juego ahora");
+      rex::ReXApp::LaunchModule();
+    });
+    return;
+  }
+  rex::ReXApp::LaunchModule();
 }
 
 void ReWorApp::OnGuestThreadExit(rex::system::XThread* thread) {

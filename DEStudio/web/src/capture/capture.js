@@ -13,7 +13,7 @@ import * as THREE from 'three';
 import { changed, emit, pushUndo, S } from '../core/state.js';
 import { setPlaying } from '../ui/playback.js';
 import { onFrame } from '../viewport/scene.js';
-import { BLEND, BODY_FULL, FACE_INDEX, FACE_KEYS, GEO_FIRST, HAND_OFF, legacyFrame, LM_COUNT, MIC_OFF, ROOT_OFF } from './channels.js';
+import { BLEND, BODY_FULL, FACE_INDEX, FACE_KEYS, GEO_FIRST, HAND_OFF, legacyFrame, LM_COUNT, MIC_OFF, MIC_POSE_OFF, ROOT_OFF } from './channels.js';
 import { fuseFace, measureGeo, sideWeights } from './faceGeo.js';
 import { fuseQuats } from './headTrack.js';
 import { bodyNeutral } from '../rig/bodyRig.js';
@@ -26,7 +26,7 @@ const FACE_LIVE = liveStream(lerpObject), BODY_LIVE = liveStream(lerpArray);
 
 export const FACE_CFG = { role: 'vocalist', jaw: 1, jawMax: 20, soft: 0.6, sym: 0.4, mouth: 1, brow: 1, eyes: 1, lids: 1, head: 0.8,
   swapLR: false, mirrorHead: true, invPitch: false, exportHead: true, clean: 1, recenter: true, expr: 0 };
-export const BODY_CFG = { role: 'vocalist', head: true, ground: true, swapLR: false, fingers: true, mic: 'auto', clean: 1, clav: 1 };
+export const BODY_CFG = { role: 'vocalist', head: true, ground: true, swapLR: false, fingers: true, mic: 'auto', micGyro: 0.85, clean: 1, clav: 1 };
 const STEP = 1000 / 60;   // ms de cancion entre fotogramas grabados
 
 export const CAP = { mode: null, ok: false, live: null, liveBody: null, raw: null, q: null, rec: null, take: null, lastT: -1, notify: null,
@@ -154,14 +154,70 @@ export function calibrateNeutral() {
 // ---- cuerpo + manos + micro en un solo vector (ver channels.js) ----
 const lastHand = { L: null, R: null };
 export const MIC = { L: 0, R: 0, holder: null, cand: null, candT: 0, relT: 0, at: 0 };
+// Microfono fisico del telefono (modo Microfono en la app movil): calibrado en el piso y seguido por giroscopio
+export const PHONE_MIC = {
+  on: false, cal: false, calProg: 0, held: false, hand: 'auto',
+  w: 0, h: 0, tilt: 0, q: [0, 0, 0, 1], at: 0, frameAt: 0,
+};
+export function onMicMsg(m) {
+  if (!m || typeof m.type !== 'string') return;
+  if (m.type === 'micmode') {
+    PHONE_MIC.on = !!m.on;
+    if (!PHONE_MIC.on) {
+      PHONE_MIC.cal = false; PHONE_MIC.calProg = 0; PHONE_MIC.held = false; PHONE_MIC.w = 0; PHONE_MIC.h = 0;
+    }
+    emit('capture'); emit('inspector');
+    return;
+  }
+  if (m.type === 'miccal') {
+    PHONE_MIC.on = true;
+    PHONE_MIC.cal = m.state === 'done';
+    PHONE_MIC.calProg = typeof m.prog === 'number' ? clamp(m.prog, 0, 1) : (PHONE_MIC.cal ? 1 : 0);
+    if (!PHONE_MIC.cal) { PHONE_MIC.held = false; PHONE_MIC.h = 0; }
+    emit('capture'); emit('inspector');
+    return;
+  }
+  if (m.type === 'micstate') {
+    PHONE_MIC.on = !!m.on;
+    PHONE_MIC.cal = !!m.cal;
+    PHONE_MIC.held = !!m.held;
+    if (m.hand) PHONE_MIC.hand = m.hand;
+    if (typeof m.h === 'number') PHONE_MIC.h = m.h;
+    emit('capture'); emit('inspector');
+    return;
+  }
+  if (m.type === 'micrec') {
+    if (m.on) startRec(); else stopRec();
+    return;
+  }
+  if (m.type !== 'mic') return;
+  PHONE_MIC.on = true;
+  if (typeof m.cal === 'boolean') PHONE_MIC.cal = m.cal;
+  if (typeof m.held === 'boolean') PHONE_MIC.held = m.held;
+  if (m.hand === 'auto' || m.hand === 'L' || m.hand === 'R') PHONE_MIC.hand = m.hand;
+  if (typeof m.h === 'number') PHONE_MIC.h = m.h;
+  if (typeof m.tilt === 'number') PHONE_MIC.tilt = m.tilt;
+  if (Array.isArray(m.q) && m.q.length === 4) {
+    let [qx, qy, qz, qw] = m.q;
+    const len = Math.hypot(qx, qy, qz, qw);
+    if (len > 1e-6) {
+      qx /= len; qy /= len; qz /= len; qw /= len;
+      const pq = PHONE_MIC.q;
+      if (qx * pq[0] + qy * pq[1] + qz * pq[2] + qw * pq[3] < 0) { qx = -qx; qy = -qy; qz = -qz; qw = -qw; }
+      PHONE_MIC.q = [qx, qy, qz, qw];
+    }
+  }
+  PHONE_MIC.at = performance.now();
+  ui();
+}
 // mano abierta ~1.9, puno ~1.1: distancia muneca-punta / muneca-nudillo de indice, corazon, anular y menique
 function handOpen(h) {
   const d = (i, j) => Math.hypot(h[i * 3] - h[j * 3], h[i * 3 + 1] - h[j * 3 + 1], h[i * 3 + 2] - h[j * 3 + 2]);
   let r = 0; for (const [mcp, tip] of [[5, 8], [9, 12], [13, 16], [17, 20]]) r += d(0, tip) / Math.max(1e-3, d(0, mcp));
   return r / 4;
 }
-// Micro en la mano: una mano CERRADA junto a la boca un cuarto de segundo lo coge; ABIERTA unas decimas lo suelta
-// (sin datos de dedos: muneca muy cerca de la boca lo coge, lejos mas de 1.5 s lo suelta). Paso suave de 0 a 1.
+// Micro en la mano: si el telefono esta conectado en modo Microfono y calibrado en el piso, manda el telefono
+// (alzarlo = en la mano, apoyarlo en el piso = en el pie); si no, deteccion por manos junto a la boca.
 function detectMic(lm, hands, now) {
   const dt = MIC.at ? Math.min(0.2, (now - MIC.at) / 1000) : 0.033; MIC.at = now;
   const P = i => [lm[i * 4], lm[i * 4 + 1], lm[i * 4 + 2]], nose = P(0);
@@ -169,6 +225,32 @@ function detectMic(lm, hands, now) {
   for (const [side, wi] of [['L', 15], ['R', 16]]) {
     const w = P(wi), r = hands[side] ? handOpen(hands[side]) : null;
     st[side] = { d: Math.hypot(w[0] - nose[0], w[1] - nose[1], w[2] - nose[2]), has: r !== null, closed: r !== null && r < 1.45, open: r !== null && r > 1.7 };
+  }
+  const mode = capCfg('body').mic || 'auto';
+  const usePhone = PHONE_MIC.on && PHONE_MIC.cal && (mode === 'phone' || mode === 'auto');
+  if (usePhone) {
+    if (!PHONE_MIC.held) {
+      MIC.holder = null;
+    } else if (PHONE_MIC.hand === 'L' || PHONE_MIC.hand === 'R') {
+      MIC.holder = PHONE_MIC.hand;
+    } else {
+      // Auto: elige la mano mas cerca de la boca (con histeresis para no saltar entre manos)
+      if (!MIC.holder) {
+        MIC.holder = st.L.d + 0.08 < st.R.d ? 'L' : 'R';
+      } else {
+        const other = MIC.holder === 'R' ? 'L' : 'R';
+        if (st[other].d + 0.16 < st[MIC.holder].d) MIC.holder = other;
+      }
+    }
+    const k = 1 - Math.exp(-dt / 0.09);
+    for (const sd of ['L', 'R']) MIC[sd] += ((MIC.holder === sd ? 1 : 0) - MIC[sd]) * k;
+    return;
+  }
+  if (mode === 'phone') {
+    MIC.holder = null;
+    const k = 1 - Math.exp(-dt / 0.12);
+    for (const sd of ['L', 'R']) MIC[sd] += (0 - MIC[sd]) * k;
+    return;
   }
   if (!MIC.holder) {
     const cand = ['R', 'L'].find(sd => (st[sd].has ? st[sd].closed && st[sd].d < 0.4 : st[sd].d < 0.22)) || null;
@@ -198,6 +280,14 @@ function composeBody(m, now = performance.now()) {
   detectMic(out, hands, now);
   out[MIC_OFF] = MIC.L; out[MIC_OFF + 1] = MIC.R;
   if (Array.isArray(m.root) && m.root[2] > 0) for (let i = 0; i < 3; i++) out[ROOT_OFF + i] = m.root[i];
+  const mode = capCfg('body').mic || 'auto';
+  if (PHONE_MIC.on && PHONE_MIC.cal && (mode === 'phone' || mode === 'auto')) {
+    out[MIC_POSE_OFF] = Math.max(MIC.L, MIC.R);
+    for (let i = 0; i < 4; i++) out[MIC_POSE_OFF + 1 + i] = PHONE_MIC.q[i];
+  } else {
+    out[MIC_POSE_OFF] = 0;
+    out[MIC_POSE_OFF + 4] = 1;
+  }
   return out;
 }
 
@@ -271,6 +361,11 @@ export function stopRec() {
 onFrame(() => {
   // valor en vivo de este fotograma (interpolado entre las muestras que rodean "ahora - retraso")
   const now = performance.now();
+  const pmDt = PHONE_MIC.frameAt ? Math.min(0.1, (now - PHONE_MIC.frameAt) / 1000) : 0.016;
+  PHONE_MIC.frameAt = now;
+  const pmTarget = PHONE_MIC.on && PHONE_MIC.cal && PHONE_MIC.held ? 1 : 0;
+  PHONE_MIC.w += (pmTarget - PHONE_MIC.w) * (1 - Math.exp(-pmDt / 0.09));
+  if (PHONE_MIC.w < 0.001 && !pmTarget) PHONE_MIC.w = 0;
   if (CAP.ok) {
     const f = sampleAt(FACE_LIVE, now), b = sampleAt(BODY_LIVE, now);
     if (f) CAP.live = f;
@@ -474,7 +569,24 @@ export function bodyAt(t, role = capRole('body')) {
   const br = bracket(roleDoc('body', role).frames, pl.src); if (!br) return null;
   const [a, b, k] = br;
   if (a.p.length !== b.p.length) return k < 0.5 ? a.p : b.p;   // toma antigua (x,y,z) junto a una nueva (con visibilidad)
-  return a.p.map((x, i) => x + (b.p[i] - x) * k);
+  const out = a.p.map((x, i) => x + (b.p[i] - x) * k);
+  if (out.length >= MIC_POSE_OFF + 5) {
+    // interpolacion por camino corto para el cuaternion del microfono
+    const o = MIC_POSE_OFF + 1;
+    let dot = 0;
+    for (let i = 0; i < 4; i++) dot += a.p[o + i] * b.p[o + i];
+    const s = dot < 0 ? -1 : 1;
+    let n = 0;
+    for (let i = 0; i < 4; i++) {
+      out[o + i] = a.p[o + i] + (s * b.p[o + i] - a.p[o + i]) * k;
+      n += out[o + i] * out[o + i];
+    }
+    if (n > 1e-8) {
+      n = Math.sqrt(n);
+      for (let i = 0; i < 4; i++) out[o + i] /= n;
+    }
+  }
+  return out;
 }
 // intensidades del cuerpo en t ({canal: 0..1}; null = todo a 1)
 export function bodyWeights(t, role = capRole('body')) {

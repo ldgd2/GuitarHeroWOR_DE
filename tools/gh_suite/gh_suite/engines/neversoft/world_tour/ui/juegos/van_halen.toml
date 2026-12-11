@@ -1,0 +1,99 @@
+# Guitar Hero: Van Halen. Hecha con ghvh_keys.txt (tools/ghsdk), SIN probar con sus archivos.
+#
+# No tiene con el mismo nombre: fontgrid_text_A11_Large, menu_pause_bg, menu_pause_bg_overlay, new_bio_bg,
+# setlist_B_BG_runnerL, setlist_B_BG_runnerR, setlist_B_list_divider_R, song_complete_leather_shape,
+# leather_strips_title. Su menu principal no usa la pantalla del escenario de World Tour (fondo en video).
+nombre = "Guitar Hero: Van Halen"
+tema = "GH_VanHalen"
+prefijo = "ghvh"
+hereda = "world_tour"
+reconocer = ["z_frankenstrat", "z_paris", "z_rome", "z_starwood", "z_wikker"]
+
+[nombres]
+# la letra de los titulos: la suya se llama de otra forma (fontgrid_title_a3 no tiene ni la ene ni acentos)
+fontgrid_text_A11_Large = ["fontgrid_title_a1"]     # sus titulos (ADVERTENCIA): rojos, con ene y acentos
+# su disco trae tambien las letras de World Tour con el mismo nombre (mismo motor), pero sus menus usan estas
+fontgrid_text_a6 = ["fontgrid_text_3"]
+fontgrid_text_a6_fire = ["fontgrid_text_3"]
+# imagenes de World Tour que Van Halen no tiene con ese nombre: la suya que hace lo mismo
+leather_strips_title = ["generic_title_bg"]             # cinta de cuero roja
+menu_pause_bg = ["pause_bg"]                            # el papel de la pausa
+menu_pause_bg_overlay = ["pause_bg"]
+menu_pause_frame_banner = ["generic_title_bg"]
+new_bio_bg = ["new_bio_textbg"]
+setlist_B_list_divider_R = ["setlist_B_list_hilite_R"]
+setlist_B_BG_runnerL = ["scribble_middle"]              # sin equivalente: su garabato de rotulador
+setlist_B_BG_runnerR = ["scribble_middle"]
+song_complete_leather_shape = ["player_patch"]          # marco de rotulador (score_header no cabe en su pak)
+song_complete_title = ["paper_top"]
+
+# sus consejos de carga (loading_screen_tips de scripts/guitar/menu/loading_screen.qb)
+[carga]
+consejos = ["dda8fcc0", "f1cb5271", "f426c70a", "3b41774c", "f1c73585", "aa030697", "3c82b79b", "04d5d975", "4b04862b",
+            "b632fcfc"]
+
+# animacion al ganar la cancion: la suya (juegos/van_halen/wt_victoria_juego.q)
+[victoria]
+estilo = "pancartas"
+
+# menu plano (juegos/van_halen/wt_front.q): posicion de la lista de cintas y del titulo de los submenus, espacio entre
+# cintas (spacing_between de menu_frontend) y lo que giran los spinners cada 5 fotogramas (spinner_spin_rate)
+[menu]
+plano = 1
+lista = [375.0, 370.0]
+filas = 6.8                             # con mas cintas que estas, se encogen
+titulo = [375.0, 115.0]
+lista_opciones = [375.0, 395.0]          # pantallas de WoR (opciones...): centro y alto de la lista
+alto_opciones = 480.0
+entre = -15.0
+giro = 45.0
+
+[colores]
+cinta = "[ 255 255 255 255 ]"           # menu_unfocus_color: las cintas del menu (wt_front.q)
+cinta_foco = "[ 247 148 29 255 ]"       # menu_focus_color
+fila = "[ 45 35 30 255 ]"               # avisos y pausa, sobre su papel
+fila_no = "[ 130 120 110 255 ]"
+fila_oscura = "[ 45 35 30 255 ]"
+foco = "[ 170 20 20 255 ]"
+sala = "[ 20 20 20 255 ]"               # opciones de la sala, sobre el papel
+
+# Sala de banda: su band_play (columnas de papel abajo, la banda encima en su z_soundcheck). Letras y foco en negro
+# sobre el papel (set_focus_color / set_unfocus_color de ui_create_band_mode_spawned).
+[sala]
+filas = 4
+frente = [-0.573571, 0.0, -0.819161]    # mira a su camara (mismo giro que la de Smash Hits)
+al_crear = ""
+al_actualizar = "re_wt_lobby_column submenu_index = <submenu_index> count = <array_size>"
+letra = "wt_fontgrid_text_3"
+letra_foco = "wt_fontgrid_text_3"
+color_foco = "[ 150 20 20 255 ]"
+
+# ui_band_hub_camera de su scripts/guitar/menu (la de World Tour mira a otro sitio de su escenario)
+[camaras.sala]
+pos = [18.064, 1.26435, -3.42968]
+giro = [0.039439, 0.287524, -0.011849]
+
+# Lista: su Setlist_B (papel, cohete, cinta amarilla con el titulo). La fila elegida es su Setlist_B_info_desc.
+[lista]
+fila = '\L%t - %a'
+fila_ano = '\L%t - %a, %y'
+foco = '\L%t - %a'
+foco_ano = '\L%t - %a, %y'
+alto_foco = 120
+foco_props = ""
+fondo = ""
+al_crear = ""
+
+# Options > Controls de re-wor (templates/plano/wt_controles.q): panel oscuro con su color de acento
+[controles]
+fondo = "[ 20 16 14 255 ]"
+fondo_alpha = "0.88"
+acento = "[ 200 25 20 255 ]"
+panel = "[ 45 35 30 255 ]"
+texto = "[ 235 228 210 255 ]"
+texto2 = "[ 190 180 160 255 ]"
+gris = "[ 160 150 135 255 ]"
+foco_texto = "[ 255 250 240 255 ]"
+foco_sub = "[ 240 225 210 255 ]"
+letra_titulo = "fontgrid_text_A11_Large"
+letra = "fontgrid_text_a6"

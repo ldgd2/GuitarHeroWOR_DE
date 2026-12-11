@@ -3,7 +3,7 @@ import { emit, fmt, S } from '../../core/state.js';
 import { ROLE_ES, ROLES } from '../../core/roles.js';
 import { VCAM } from '../../vcam/vcam.js';
 import { FACE_METERS, LM_BONES } from '../../capture/channels.js';
-import { bodyNow, CAP, MIC, calibrateNeutral, capCfg, capDoc, capKind, capRoles, deleteTake, faceNow, setCapCfg, startRec, stopRec, takes } from '../../capture/capture.js';
+import { bodyNow, CAP, MIC, PHONE_MIC, calibrateNeutral, capCfg, capDoc, capKind, capRoles, deleteTake, faceNow, setCapCfg, startRec, stopRec, takes } from '../../capture/capture.js';
 import { seek } from '../playback.js';
 import { PcCamera } from './PcCamera.jsx';
 import { CAM } from '../../capture/webcam.js';
@@ -45,8 +45,24 @@ function Takes({ kind }) {
   </li>)}</ul>{rest}</>;
 }
 
-const MIC_OPTS = [['auto', 'Automatico (segun las manos)'], ['R', 'Siempre en la mano derecha'], ['L', 'Siempre en la mano izquierda'], ['stand', 'Siempre en el pie'], ['none', 'No tocar (el del juego)']];
+const MIC_OPTS = [
+  ['auto', 'Automatico (telefono o manos)'],
+  ['phone', 'Telefono (giroscopio)'],
+  ['R', 'Siempre en la mano derecha'],
+  ['L', 'Siempre en la mano izquierda'],
+  ['stand', 'Siempre en el pie'],
+  ['none', 'No tocar (el del juego)'],
+];
 function MicState() {
+  if (PHONE_MIC.on) {
+    if (!PHONE_MIC.cal) {
+      const p = Math.round((PHONE_MIC.calProg || 0) * 100);
+      return <span className="mono"> Telefono: {p > 0 ? `calibrando piso (${p}%)` : 'ponlo plano en el piso'}.</span>;
+    }
+    const h = Math.round((PHONE_MIC.h || 0) * 100);
+    const holder = MIC.holder === 'R' ? 'mano derecha' : MIC.holder === 'L' ? 'mano izquierda' : (PHONE_MIC.hand === 'L' ? 'mano izquierda' : 'mano derecha');
+    return <span className="mono"> Telefono: {PHONE_MIC.held ? `alzado en ${holder} (~${h} cm)` : 'calibrado en el piso (en el pie)'}.</span>;
+  }
   const s = MIC.holder === 'R' ? 'en la mano derecha' : MIC.holder === 'L' ? 'en la mano izquierda' : 'en el pie';
   return (CAP.mode === 'body' || CAP.mode === 'full') && CAP.ok ? <span className="mono"> Ahora: {s}.</span> : null;
 }
@@ -57,15 +73,21 @@ export function CapturePanel() {
   capDoc();
   const kind = capKind(), fc = capCfg('face'), bc = capCfg('body');
   const src = CAM.on ? 'Camara del PC' : 'Telefono';
-  const status = !CAM.on && !VCAM.phone ? 'Ni camara del PC ni telefono conectados' : !CAP.mode ? 'Telefono en modo camara'
+  const status = !CAM.on && !VCAM.phone ? 'Ni camara del PC ni telefono conectados'
+    : !CAP.mode ? (PHONE_MIC.on ? 'Telefono en modo microfono' : 'Telefono en modo camara')
     : `${src} · ${MODE_ES[CAP.mode]}: ${CAP.ok ? 'siguiendo' : 'buscando'}${CAP.ok && CAP.rate ? ` · ${Math.round(CAP.rate)} datos/s` : ''}`;
   const roleOpts = ROLES.map(r => [r, ROLE_ES[r]]);
   return <div className="fade">
     <PcCamera />
     <Card title="Captura en vivo" icon="phone">
-      <p className="small"><i className={'led' + (CAP.ok ? ' on' : '')} />{status}</p>
-      {!CAP.mode && <Note>Enciende la camara del PC (arriba) o, en la app del telefono, elige un modo: <b>Cuerpo</b> (cuerpo entero, sin cara), <b>Cabeza y rostro</b> o <b>Rostro</b>
-        (solo la cara, con mas detalle). Conecta el telefono desde la seccion Camaras si aun no lo esta.</Note>}
+      <p className="small"><i className={'led' + (CAP.ok || PHONE_MIC.cal ? ' on' : '')} />{status}</p>
+      {PHONE_MIC.on && <p className="small"><i className={'led' + (PHONE_MIC.cal && PHONE_MIC.held ? ' on' : '')} />
+        Microfono movil: {!PHONE_MIC.cal
+          ? (PHONE_MIC.calProg > 0 ? `calibrando en el piso (${Math.round(PHONE_MIC.calProg * 100)}%)...` : 'pon el telefono plano en el piso (2 s)')
+          : (PHONE_MIC.held ? `en la mano (~${Math.round((PHONE_MIC.h || 0) * 100)} cm)` : 'calibrado en el piso — alzalo para tomarlo')}
+      </p>}
+      {!CAP.mode && <Note>Enciende la camara del PC (arriba) o, en la app del telefono, elige un modo: <b>Cuerpo</b> (cuerpo entero, sin cara), <b>Cabeza y rostro</b>, <b>Rostro</b>
+        o <b>Microfono</b> (usa el telefono como microfono fisico mientras grabas con la camara del PC). Conecta el telefono desde la seccion Camaras si aun no lo esta.</Note>}
       {kind === 'face' && <FaceMeters />}
       {kind === 'body' && <BodyView />}
       {CAP.mode === 'full' && <FaceMeters />}
@@ -126,8 +148,8 @@ export function CapturePanel() {
       <Check checked={bc.swapLR} onChange={edit(v => setCapCfg('body', 'swapLR', v))}>Intercambiar izquierda y derecha</Check>
       <Check checked={bc.fingers !== false} onChange={edit(v => setCapCfg('body', 'fingers', v))}>Dedos (si la camara ve las manos)</Check>
       {bc.role === 'vocalist' && <Field label="Microfono"><Select value={bc.mic || 'auto'} options={MIC_OPTS} onChange={edit(v => setCapCfg('body', 'mic', v))} /></Field>}
-      {bc.role === 'vocalist' && <Note>Automatico: cierra la mano junto a la boca y el cantante coge el micro del pie; abrela y lo
-        devuelve. Con un micro de verdad en la mano funciona solo. El pie se coloca delante de la boca del personaje.
+      {bc.role === 'vocalist' && (PHONE_MIC.on || bc.mic === 'phone') && <Slider label="Giro del microfono (telefono)" value={bc.micGyro ?? 0.85} min={0} max={1} step={0.05} onChange={v => setCapCfg('body', 'micGyro', v)} hint="Cuanto sigue el microfono en la mano la inclinacion real del giroscopio del telefono (0 = agarre fijo de la palma)" />}
+      {bc.role === 'vocalist' && <Note>En la app movil, elige <b>Microfono</b>, apoya el telefono en el piso 2 s para calibrar el espacio y alzalo: el cantante tomara el micro en su mano mientras grabas el cuerpo completo. Sin telefono, cerrar la mano junto a la boca tambien lo coge.
         <MicState /></Note>}
     </Card>
 
