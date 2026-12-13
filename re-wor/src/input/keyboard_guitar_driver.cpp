@@ -21,6 +21,7 @@
 #include <string>
 
 #include "core/crash_handler.hpp"
+#include "de/account_manager.hpp"
 #include "input/devices.hpp"
 #include "input/key_names.hpp"
 
@@ -450,6 +451,14 @@ void KeyboardGuitarDriver::OnKeyDown(rex::ui::KeyEvent& e) {
     return;
   }
   if (!has_focus_ || vk >= 256) return;   // suprimido: se sigue leyendo (visor de Controles) pero no llega al juego
+  if (re_wor::de::accounts::IsTyping()) {
+    const bool is_text_key = (vk >= 'A' && vk <= 'Z') || (vk >= '0' && vk <= '9') ||
+                             vk == 0x20 /*VK_SPACE*/ || vk == 0x08 /*VK_BACK*/ || vk == 0xBD /*VK_OEM_MINUS*/;
+    if (is_text_key) {
+      e.set_handled(true);
+      return;
+    }
+  }
   const std::string path = KeyboardPathForId(kb);
   std::lock_guard lock(mutex_);
   path_by_kb_[kb] = path;

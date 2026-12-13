@@ -633,6 +633,20 @@ def escribe(t: Taller, out: Path) -> None:
         if not dst.exists():
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(src, dst)
+    # Compilar frontend/*.txt al exportar para que el tema sea autocontenido en re-wor/mods/ui/ sin depender de otra copia
+    fe_dir = out / "frontend"
+    if fe_dir.is_dir() and any(fe_dir.glob("*.txt")):
+        from gh_suite.engines.neversoft.world_tour.ui.compiler.frontend import build_dir
+        gen = build_dir(fe_dir, t.juego.prefijo, tuple(t.propios))
+        for rel, data in gen.items():
+            dst = out / rel
+            if not dst.is_file() or dst.read_bytes() != data:
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                dst.write_bytes(data)
+        gen_abs = {(out / rel).resolve() for rel in gen}
+        for old in (out / "qb").glob("frontend_*.qb.xen"):
+            if old.resolve() not in gen_abs:
+                old.unlink()
     f = t.juego.f
 
     def lista(nombres) -> str:

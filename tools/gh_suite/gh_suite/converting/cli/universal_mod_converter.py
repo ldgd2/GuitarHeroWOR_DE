@@ -191,7 +191,9 @@ def input_dirs() -> list[Path]:
         for k in INPUT_KINDS:
             d = r / k
             if d == MODS / "songs":     # aqui estan las instaladas (<juego>/<cancion>): solo las carpetas sin convertir
-                dirs += [x for x in sorted(d.glob("*/")) if any((x / i).is_file() for i in SIN_CONVERTIR)]
+                for x in sorted(d.glob("*/")):
+                    if any((x / i).is_file() for i in SIN_CONVERTIR) or any(x.glob("*/song.ini")):
+                        dirs.append(x)
                 continue
             if d.is_dir() and d not in dirs:
                 dirs.append(d)
@@ -541,9 +543,12 @@ def patch_zone_list(zones: list[str], quiet: bool, chars: list[dict] | None = No
     before = bc.song_list(base)
     pak, pab = bc.patch_download_zones(base, sorted(zones))
     # personajes registrados: a la lista de perfiles del juego (si no, no salen en la lista de rockeros)
-    drop = {bc.qbkey(f"GH_Talent_{c['id']}") for c in (all_chars or [])}
+    drop = {bc.qbkey(f"GH_Talent_{c['id']}") for c in (all_chars or [])} | {bc.qbkey("GH_Talent_random_custom")}
     profs = [{"id": f"GH_Talent_{c['id']}", "female": bool(c.get("female")), "desc_id": f"re_{c['id']}"}
              for c in (chars or [])]
+    if chars:
+        profs.insert(0, {"id": "GH_Talent_random_custom", "female": bool(chars[0].get("female")),
+                         "desc_id": f"re_{chars[0]['id']}"})
     pak, pab = bc.patch_locked_profiles(pak, pab, profs, drop, ASSETS)
     drop_b = {bc.qbkey(f"re_{c['id']}") for c in (all_chars or [])}
     bodies = [{"desc_id": f"re_{c['id']}", "mesh": c["mesh"], "female": bool(c.get("female")),
@@ -725,9 +730,24 @@ def build_venue_paks(venues: list[dict], v_copies: list[tuple[Path, Path]], old:
 UI_INPUT_ROOTS = [DATA / "pak" / "mods" / "ui", DATA / "pak" / "mod" / "ui", REPO_ROOT / "mods" / "ui"]
 
 
+def _compile_frontend_map(src: Path, fallback_dir: Path | None = None) -> dict[Path, bytes]:
+    from gh_suite.engines.neversoft.world_tour.ui.compiler.frontend import FrontendError, build_dir
+    try:
+        import tomllib
+        ui = tomllib.loads((src / "mod.toml").read_text(encoding="utf-8")).get("interfaz", {})
+        return {Path(k): v for k, v in build_dir(src / "frontend", ui.get("prefijo", "wt"),
+                                                tuple(ui.get("propios", ()))).items()}
+    except (FrontendError, SyntaxError, ValueError) as ex:
+        log(f"  interfaz {src.name}: ERROR en frontend: {ex} (se deja la version anterior)", False)
+        if fallback_dir and (fallback_dir / "qb").is_dir():
+            return {f.relative_to(fallback_dir): f.read_bytes() for f in (fallback_dir / "qb").glob("frontend_*.qb.xen")}
+        return {}
+
+
 def install_ui_themes(quiet: bool) -> list[str]:
     """Temas de interfaz (pak/mods/ui/<tema> con mod.toml) -> re-wor/mods/ui/<tema>, que carga el juego.
-    Copia solo lo que cambio y quita lo que ya no esta en el origen. Un tema desactivado se renombra con '_'."""
+    Copia solo lo que cambio y quita lo que ya no esta en el origen. Tambien compila frontend/*.txt in-place
+    para temas que viven directamente en re-wor/mods/ui/<tema>."""
     done = []
     for root in UI_INPUT_ROOTS:
         if not root.is_dir():
@@ -739,16 +759,7 @@ def install_ui_themes(quiet: bool) -> list[str]:
             if dst.resolve() == src.resolve() or src.name in done:
                 continue
             # pantallas definidas en texto (frontend/*.txt) -> qb/frontend_<pantalla>.qb.xen del tema instalado
-            from gh_suite.engines.neversoft.world_tour.ui.compiler.frontend import FrontendError, build_dir
-            try:
-                import tomllib
-                ui = tomllib.loads((src / "mod.toml").read_text(encoding="utf-8")).get("interfaz", {})
-                gen = {Path(k): v for k, v in build_dir(src / "frontend", ui.get("prefijo", "wt"),
-                                                        tuple(ui.get("propios", ()))).items()}
-            except (FrontendError, SyntaxError, ValueError) as ex:
-                log(f"  interfaz {src.name}: ERROR en frontend: {ex} (se deja la version anterior)", False)
-                gen = {f.relative_to(dst): f.read_bytes() for f in (dst / "qb").glob("frontend_*.qb.xen")} \
-                    if (dst / "qb").is_dir() else {}
+            gen = _compile_frontend_map(src, dst)
             want = {f.relative_to(src) for f in src.rglob("*") if f.is_file()} - set(gen)
             copied = 0
             for rel, data in gen.items():
@@ -771,6 +782,32 @@ def install_ui_themes(quiet: bool) -> list[str]:
                 log(f"  interfaz {src.name}: {len(gen)} pantalla(s) de frontend/ compilada(s)", quiet)
             log(f"  interfaz {src.name}: {len(want) + len(gen)} archivo(s), {copied} actualizado(s) -> re-wor/mods/ui/{src.name}", quiet)
             done.append(src.name)
+
+    # Compilacion in-place para temas que viven directamente en re-wor/mods/ui/<tema> (sin copia en assets/)
+    ui_mods_dir = MODS / "ui"
+    if ui_mods_dir.is_dir():
+        for dst in sorted(ui_mods_dir.iterdir()):
+            if not dst.is_dir() or dst.name.startswith("_") or dst.name in done or not (dst / "mod.toml").exists():
+                continue
+            fe_dir = dst / "frontend"
+            if not fe_dir.is_dir() or not any(fe_dir.glob("*.txt")):
+                continue
+            gen = _compile_frontend_map(dst, dst)
+            if not gen:
+                continue
+            updated = 0
+            for rel, data in gen.items():
+                b = dst / rel
+                if not b.exists() or b.read_bytes() != data:
+                    b.parent.mkdir(parents=True, exist_ok=True)
+                    b.write_bytes(data)
+                    updated += 1
+            for old in (dst / "qb").glob("frontend_*.qb.xen"):
+                if old.relative_to(dst) not in gen:
+                    old.unlink()
+            if updated:
+                log(f"  interfaz {dst.name}: {len(gen)} pantalla(s) de frontend/ compilada(s) in-place ({updated} actualizada(s))", quiet)
+            done.append(dst.name)
     return done
 
 

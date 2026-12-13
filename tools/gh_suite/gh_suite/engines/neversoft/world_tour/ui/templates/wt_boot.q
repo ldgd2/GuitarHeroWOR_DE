@@ -8,7 +8,7 @@
 
 int re_wt_boot = 1
 
-hook create_mainmenu_bg ui_create_save_icon_warning
+hook create_mainmenu_bg ui_create_save_icon_warning ui_destroy_save_icon_warning
 
 script re_wt_bg_flicker
     begin
@@ -25,6 +25,9 @@ script create_mainmenu_bg z_priority = 0
         return
     endif
     if ScreenElementExists id = mainmenu_background_image
+        if ScreenElementExists id = { mainmenu_background_image child = boot_press_text }
+            DestroyScreenElement id = { mainmenu_background_image child = boot_press_text }
+        endif
         return
     endif
     GetPakManCurrent map = ui_paks
@@ -78,6 +81,7 @@ script ui_create_save_icon_warning
     CreateScreenElement {
         type = TextBlockElement
         parent = mainmenu_background_image
+        local_id = boot_press_text
         font = fontgrid_text_a6
         text = <text>
         dims = (450.0, 240.0)
@@ -90,4 +94,11 @@ script ui_create_save_icon_warning
         fit_height = #0x044f94fb
         z_priority = 5.0
     }
+endscript
+
+script ui_destroy_save_icon_warning
+    if ScreenElementExists id = { mainmenu_background_image child = boot_press_text }
+        DestroyScreenElement id = { mainmenu_background_image child = boot_press_text }
+    endif
+    re_orig_ui_destroy_save_icon_warning <...>
 endscript

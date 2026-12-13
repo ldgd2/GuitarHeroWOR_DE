@@ -34,7 +34,7 @@ def fondo(d: Desc) -> None:
     c = d.root.at("body_cont")
     for k in c.kids():
         k.gone()
-    _marco(d, c, (0, 0), 496.5)
+    _marco(d, c, (0, 0), 1.0)
 
 
 def titulo(n: Node) -> Node:
@@ -96,16 +96,16 @@ def pausa(d: Desc) -> None:
     r = d.root
     r.at("pause_menu_darken").set(rgba=[0, 0, 0, 150])
     b = r.at("pause_menu_bg_cont")
-    p = b.add(capa("pause_menu", "wt_vh_pausa", (0, 0), 599.0, fuera={"spinners"}))
+    p = b.add(capa("pause_menu", "wt_vh_pausa", (0, 0), 590.0, fuera={"spinners"}))
     m = p.at("VH Menu")
     nada(m, "Title", "menu", "SongInfo")
-    for n, z in (("pause_bg", 599.0), ("chain_01", 599.2), ("pause_left", 599.4), ("pause_right", 599.4)):
+    for n, z in (("pause_bg", 590.0), ("chain_01", 590.2), ("pause_left", 590.4), ("pause_right", 590.4)):
         _z(m.at(n), z)
     d.prop("wt_chain_rot_angle", "pause_menu_bg_cont/wt_vh_pausa/VH Menu/chain_01", "rot_angle", "float")
     b.at("pause_menu_title").set(internal_just=(0, 0), just=(0, 0), pos_anchor=(0, 0), pos=(259, -250), dims=(360, 60),
                                  rot_angle=0.0, font=LETRA, rgba=CLARO, use_shadow=False, z_priority=603.0,
                                  fit_width="scale each line if larger", fit_height="scale down if larger")
-    b.at("pause_menu_barrel_cont").set(just=(0, -1), pos_anchor=(0, 0), pos=(30, -105), rot_angle=0.0)
+    b.at("pause_menu_barrel_cont").set(just=(0, -1), pos_anchor=(0, 0), pos=(30, -105), rot_angle=0.0, z_priority=603.0)
     b.at("pause_menu_song_name").set(font="fontgrid_text_A11_Large", rgba=[150, 20, 20, 255], pos=(-432, -262),
                                      dims=(410, 52), z_priority=603.0)
     for k in r.at("menu_header_deco").kids():
@@ -141,7 +141,7 @@ def opciones(d: Desc) -> None:
          "highlight_bars", "banner_root/Title")
     r.add(capa("Setlist_B_difficulty_desc", "wt_vh_dibujos", (0, -56), 0.8, ("PAK/setlist.pak.xen",),
                quedan={"drawings"}))
-    o = r.at("songlist_options_main_cont")
+    o = r.at("songlist_options_main_cont").set(z_priority=5.0)
     nada(o, "songlist_options_bg", "songlist_options_scrollbar_cont")
     for k in o.kids():
         if descs.base(k.id).endswith("songlist_menu_wide_rule_bg.img.xen"):

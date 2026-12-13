@@ -817,10 +817,16 @@ def main(argv=None) -> int:
             continue
         try:
             anio = re.search(r"\d{4}", song.year or "")
-            ficha = ya or Cancion(name, song.title or song.name, dir=carpeta(name, "customs", song.title or song.name, out))
+            game_cat = song.info.get("GameCategory", "").strip() or song.info.get("game", "").strip()
+            sub = "wt_dlc" if game_cat.lower() in ("wt_dlc", "ghwtdlc") else "customs"
+            ficha = ya or Cancion(name, song.title or song.name, dir=carpeta(name, sub, song.title or song.name, out))
             if not ya:
                 ficha.artist, ficha.year = song.artist, int(anio.group()) if anio else 0
                 ficha.author = song.info.get("charter", "") or song.info.get("author", "")
+                if game_cat:
+                    ficha.game = game_cat
+            elif game_cat and not ficha.game:
+                ficha.game = game_cat
             how = convierte(song, ficha, molde, assets, table)
             estado[name] = h
             escribe_estado(estado, out)

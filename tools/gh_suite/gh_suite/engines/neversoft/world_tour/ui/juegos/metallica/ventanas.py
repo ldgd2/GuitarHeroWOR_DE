@@ -41,7 +41,7 @@ def fondo(d: Desc) -> None:
     c = d.root.at("body_cont")
     for k in c.kids():
         k.gone()
-    _marco(c, "dialog_box", (0, 0), 496.5)
+    _marco(c, "dialog_box", (0, 0), 1.0)
 
 
 def aviso(d: Desc) -> None:
@@ -141,11 +141,12 @@ def pausa(d: Desc) -> None:
 # pantalla el marco va de x 317 a 967 y de y 116 a 548; el titulo arriba, en y 174.
 def opciones(d: Desc) -> None:
     r = d.root
-    p = r.add(capa("Setlist_B_difficulty_desc", "wt_m_papel", (0, 0), 0.5, ("PAK/setlist.pak.xen",),
+    p = r.add(capa("Setlist_B_difficulty_desc", "wt_m_papel", (0, 0), 0.2, ("PAK/setlist.pak.xen",),
                    quedan={"darken_bkgd", "Setlist_B_difficulty_container"}))
+    capas.z_en_orden(p, 0.2, 0.3)
     c = p.at("Setlist_B_difficulty_container").set(scale=(1.3, 1.35))
     nada(c, "difficulty_B_menu", "difficulty", "difficulty_icons_menu", "highlight_bars")
-    o = r.at("songlist_options_main_cont")
+    o = r.at("songlist_options_main_cont").set(z_priority=5.0)
     nada(o, "songlist_options_bg", "songlist_options_scrollbar_cont")
     for k in o.kids():
         if (k.p.get(qbkey("texture")) or 0) == qbkey("c:/gh6_burn/data/ui_images/songlist/songlist_menu_wide_rule_bg.img.xen"):

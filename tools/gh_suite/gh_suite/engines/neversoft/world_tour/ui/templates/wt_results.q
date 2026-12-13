@@ -3,6 +3,12 @@
 hook song_breakdown_assign_band_data create_ui_star_particles create_ui_star_particles_multi
 
 script song_breakdown_assign_band_data
+    if ScriptExists re_wt_victoria_quita
+        re_wt_victoria_quita
+    endif
+    if ScriptExists destroy_all_exploding_text
+        destroy_all_exploding_text
+    endif
     re_orig_song_breakdown_assign_band_data <...>
     if NOT ScreenElementExists id = song_breakdown_noncompetitive_id
         return

@@ -21,6 +21,28 @@ script re_wt_shell_view screen_id = none
             return found = 1 surface = bateria cam = mano_a_mano spacing = 0
         case hor_menu_id
             return found = 1 surface = bajista cam = descargas spacing = 0
+        case art_gallery_menu_id
+            return found = 1 surface = guitarrista cam = opciones spacing = 0
+        case options_videos_menu_id
+            return found = 1 surface = guitarrista cam = opciones spacing = 0
+        case leaderboard_inst_menu_id
+            return found = 1 surface = guitarrista cam = opciones spacing = 0
+        case options_help_menu_id
+            return found = 1 surface = guitarrista cam = opciones spacing = 0
+        case help_index_menu_id
+            return found = 1 surface = guitarrista cam = opciones spacing = 0
+        case re_gfx_menu_id
+            return found = 1 surface = guitarrista cam = opciones spacing = -15
+        case re_vis_menu_id
+            return found = 1 surface = guitarrista cam = opciones spacing = -15
+        case re_acc_menu_id
+            return found = 1 surface = guitarrista cam = opciones spacing = -15
+        case re_acc_new_menu_id
+            return found = 1 surface = guitarrista cam = opciones spacing = -15
+        case mainmenu_play_id
+            return found = 1 surface = guitarrista cam = opciones spacing = 0
+        case mainmenu_create_id
+            return found = 1 surface = guitarrista cam = opciones spacing = 0
     endswitch
     return found = 0 surface = principal cam = principal spacing = 0
 endscript

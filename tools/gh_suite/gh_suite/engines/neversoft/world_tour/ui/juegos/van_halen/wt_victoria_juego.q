@@ -145,6 +145,7 @@ script re_wt_anim_pancartas text = qs(0x6f6d143d)
     re_wt_yourock :se_setprops text_scale = (1.5, 1.8) time = 0.02
     re_wt_yourock :se_waitprops
     Wait 2.0 seconds
+    re_wt_yourock :se_setprops text_alpha = 0 time = 0.2
     re_wt_yourock :se_setprops YR_white_stripe_01_alpha = 0 time = 0.15
     re_wt_yourock :se_setprops YR_white_stripe_03_alpha = 0 time = 0.15
     re_wt_yourock :se_setprops YR_white_stripe_04_alpha = 0 time = 0.15
@@ -167,6 +168,6 @@ script re_wt_anim_pancartas text = qs(0x6f6d143d)
     re_wt_yourock :se_setprops YR_bg_top_alpha = 0 time = 0.15
     re_wt_yourock :se_setprops YR_bg_bot_alpha = 0 time = 0.15
     re_wt_yourock :se_setprops YR_bg_bot_02_alpha = 0 time = 0.15
-    Wait 7.5 seconds
+    Wait 0.25 seconds
     DestroyScreenElement id = re_wt_yourock
 endscript

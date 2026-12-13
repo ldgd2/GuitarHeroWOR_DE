@@ -1,0 +1,31 @@
+# Metadatos extra de logros para la animacion de desbloqueo estilo Xbox One.
+# Solo afecta a como se MUESTRA el logro; el catalogo real viene del xdbf del
+# juego y de metadata/achievements.toml (SDK). Aqui puedes ajustar por logro:
+#
+#   [[achievements]]
+#   id = 103                  # id del logro (el del xdbf / unlocked.<id>)
+#   type = "rare"             # "normal" (defecto) o "rare" (animacion brilliant + "Logro raro")
+#   gamerscore = 50           # XP/gamerscore; 0 = usar el del juego
+#   names = {                 # nombre por idioma del juego (en/es/fr/de/it)
+#     en = "My First Pen",
+#     es = "Mi primer boligrafo",
+#   }
+#   descriptions = {          # descripcion por idioma del juego (en/es/fr/de/it)
+#     en = "Unlock your first achievement",
+#     es = "Desbloquea tu primer logro",
+#   }
+#
+# Reglas:
+# - Si un logro no aparece aqui, se muestra con los datos del juego (nombre ya
+#   localizado por el xdbf segun [game] language de re_wor_de.toml).
+# - Tambien puedes marcar un logro como rare poniendo flags = 1 en
+#   metadata/achievements.toml (bit0 = rare).
+# - Para logros nuevos (recomp), registralos primero en achievements.toml del
+#   SDK y luego personaliza su aspecto aqui.
+#
+# Ejemplo (comentado):
+# [[achievements]]
+# id = 103
+# type = "rare"
+# gamerscore = 50
+# names = { en = "My First Pen", es = "Mi primer bolígrafo" }

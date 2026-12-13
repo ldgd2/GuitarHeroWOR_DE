@@ -27,6 +27,18 @@ script destroy_all_exploding_text
 endscript
 
 script re_wt_victoria_quita
+    KillSpawnedScript name = re_wt_anim_manos
+    KillSpawnedScript name = re_wt_brillo
+    KillSpawnedScript name = re_wt_anim_alas
+    KillSpawnedScript name = re_wt_alas_giro
+    KillSpawnedScript name = re_wt_alas_rayos
+    KillSpawnedScript name = re_wt_alas_temblor
+    KillSpawnedScript name = re_wt_alas_destello
+    KillSpawnedScript name = re_wt_anim_brazo
+    KillSpawnedScript name = re_wt_borde_naranja
+    if ScriptExists re_wt_anim_pancartas
+        KillSpawnedScript name = re_wt_anim_pancartas
+    endif
     if ScreenElementExists id = re_wt_yourock
         DestroyScreenElement id = re_wt_yourock
     endif
@@ -89,6 +101,7 @@ script re_wt_anim_manos
     }
     re_wt_yourock :se_waitprops
     DestroyScreenElement id = re_wt_yourock
+    re_orig_destroy_all_exploding_text
 endscript
 
 // el brillo que gira en la mano de arriba (rotate_highlight_sparkle_glow)
@@ -357,6 +370,9 @@ script re_wt_anim_brazo text = qs(0x6f6d143d)
         re_wt_yourock :se_waitprops
         re_wt_yourock :se_setprops text_pos = (<org_text> + ((-2.0, -1.0) * <y>)) time = <t> motion = <azar>
         re_wt_yourock :se_waitprops
-    repeat 60
+    repeat 35
     KillSpawnedScript name = re_wt_borde_naranja
+    re_wt_yourock :se_setprops text_alpha = 0 orange_border_alpha = 0 orange_border_blur_alpha = 0 you_rock_texture_alpha = 0 time = 0.2
+    re_wt_yourock :se_waitprops
+    DestroyScreenElement id = re_wt_yourock
 endscript

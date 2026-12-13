@@ -22,6 +22,9 @@ class ReWorApp : public rex::ReXApp {
 
   void OnCreateDialogs(rex::ui::ImGuiDrawer* imgui) override;
 
+  std::unique_ptr<rex::ui::AchievementNotificationDialog> CreateAchievementNotificationDialog()
+      override;
+
   void LaunchModule() override;
 
   void OnGuestThreadExit(rex::system::XThread* thread) override;

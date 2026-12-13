@@ -300,9 +300,12 @@ void PutQb(QbPack& q, const QbIn& in) {
   out.insert(out.end(), q.pab.begin() + static_cast<ptrdiff_t>(end_old), q.pab.end());
   q.pab = std::move(out);
   Put32(&q.pak[in.index * 32 + 8], static_cast<uint32_t>(data.size()));
-  for (size_t j = 0; (j + 1) * 32 <= q.pak.size() && Row(q, j, 0) != 0x2CB3EF3Bu; ++j)
+  for (size_t j = 0; (j + 1) * 32 <= q.pak.size(); ++j) {
+    const uint32_t t = Row(q, j, 0);
     if (j != in.index && Row(q, j, 1) >= end_old)
       Put32(&q.pak[j * 32 + 4], static_cast<uint32_t>(Row(q, j, 1) + delta));
+    if (t == 0x2CB3EF3Bu) break;
+  }
 }
 
 std::shared_ptr<QbValue> Scalar(uint32_t v) {
@@ -436,11 +439,144 @@ Bytes PatchTexts(const fs::path& file, const std::vector<std::u16string>& lines)
 }
 }  // namespace
 
+void AddNativeCharacters(QbPack& q, QbFile& songlist_qb, const std::vector<VirtualCasCharacter>& chars,
+                         std::vector<std::u16string>& lines, const Log& log) {
+  if (chars.empty()) return;
+
+  // 1. Exportar re_native_band_ids y re_native_band_names (como qs) para ghwt_assets.q
+  auto ids_arr = std::make_shared<QbValue>();
+  ids_arr->elem = qb::kKey;
+  auto names_arr = std::make_shared<QbValue>();
+  names_arr->elem = qb::kQs;
+  for (const auto& c : chars) {
+    ids_arr->items.push_back(Scalar(QbKey("GH_Talent_" + c.id)));
+    const std::u16string t = Utf16("\\L" + Escape(c.name.empty() ? c.id : c.name));
+    const uint32_t qk = QsKey(t);
+    lines.push_back(Hex8(qk) + u" \"" + t + u"\"");
+    names_arr->items.push_back(Scalar(qk));
+  }
+  songlist_qb.items.push_back({qb::kArray, QbKey("re_native_band_ids"), std::move(ids_arr)});
+  songlist_qb.items.push_back({qb::kArray, QbKey("re_native_band_names"), std::move(names_arr)});
+
+  // 2. Asegurar perfiles faltantes en Preset_Musician_Profiles_Locked / Preset_Musician_Profiles_re_imp_0..7
+  try {
+    QbIn gh_rockers = FindQb(q, QbKey("Preset_Musician_Profiles_GHRockers"), QbKey("Preset_Musician_Profiles_GHRockers"));
+    std::shared_ptr<QbValue> tmpl[2];
+    for (const auto& st : gh_rockers.file.Find(QbKey("Preset_Musician_Profiles_GHRockers"))->value->items) {
+      const auto* nm = st->Find(QbKey("name"));
+      if (!nm) continue;
+      if (nm->value->scalar == QbKey("GH_Rocker_Johnny")) tmpl[0] = st;
+      else if (nm->value->scalar == QbKey("GH_Rocker_Judy")) tmpl[1] = st;
+    }
+    QbIn locked = FindQb(q, QbKey("Preset_Musician_Profiles_Locked"), QbKey("Preset_Musician_Profiles_Locked"));
+    if (tmpl[0] && tmpl[1]) {
+      std::set<uint32_t> have_prof;
+      auto* locked_arr = locked.file.Find(QbKey("Preset_Musician_Profiles_Locked"))->value.get();
+      for (const auto& st : locked_arr->items)
+        if (const auto* nm = st->Find(QbKey("name"))) have_prof.insert(nm->value->scalar);
+      std::vector<QbValue*> imp_arrs;
+      for (int k = 0; k < 8; ++k) {
+        if (auto* it = locked.file.Find(QbKey("Preset_Musician_Profiles_re_imp_" + std::to_string(k)))) {
+          imp_arrs.push_back(it->value.get());
+          for (const auto& st : it->value->items)
+            if (const auto* nm = st->Find(QbKey("name"))) have_prof.insert(nm->value->scalar);
+        }
+      }
+      auto add_prof = [&](const std::string& pid, bool female, const std::string& desc_id) {
+        if (!have_prof.insert(QbKey(pid)).second) return;
+        auto st = tmpl[female ? 1 : 0]->Clone();
+        for (auto& m : st->members) {
+          if (m.name == QbKey("name")) m.value->scalar = QbKey(pid);
+          else if (m.name == QbKey("appearance")) {
+            for (auto& a : m.value->members) {
+              if (a.name == QbKey("CAS_Full_Body")) {
+                for (auto& x : a.value->members)
+                  if (x.name == QbKey("desc_id")) x.value->scalar = QbKey(desc_id);
+              }
+            }
+          }
+        }
+        st->members.push_back({qb::kKey, 0, Scalar(QbKey("no_random_pick"))});
+        for (auto* a : imp_arrs) {
+          if (a->items.size() < 64) {
+            a->items.push_back(std::move(st));
+            return;
+          }
+        }
+        if (locked_arr->items.size() < 64) locked_arr->items.push_back(std::move(st));
+      };
+      add_prof("GH_Talent_random_custom", chars.front().female, "re_" + chars.front().id);
+      for (const auto& c : chars) add_prof("GH_Talent_" + c.id, c.female, "re_" + c.id);
+      PutQb(q, locked);
+    }
+  } catch (const std::exception& e) {
+    log(std::string("aviso perfiles nativos: ") + e.what());
+  }
+
+  // 3. Asegurar cuerpos faltantes en CAS_Full_Body y claves en WriteToBuffer_CompressionLookupTable_16
+  std::vector<std::string> added_bodies;
+  try {
+    QbIn fb = FindQb(q, QbKey("CAS_Full_Body"), QbKey("CAS_Full_Body"));
+    auto* arr = fb.file.Find(QbKey("CAS_Full_Body"))->value.get();
+    std::shared_ptr<QbValue> tmpl[2];
+    std::set<uint32_t> have_body;
+    for (const auto& st : arr->items) {
+      const auto* dm = st->Find(QbKey("desc_id"));
+      if (!dm) continue;
+      have_body.insert(dm->value->scalar);
+      if (dm->value->scalar == QbKey("Skeleton")) tmpl[0] = st;
+      else if (dm->value->scalar == QbKey("BoneMan_Female")) tmpl[1] = st;
+    }
+    if (tmpl[0] && tmpl[1]) {
+      size_t count = 0;
+      for (const auto& c : chars) {
+        const std::string desc = "re_" + c.id;
+        added_bodies.push_back(desc);
+        if (!have_body.insert(QbKey(desc)).second) continue;
+        auto st = tmpl[c.female ? 1 : 0]->Clone();
+        for (auto& m : st->members) {
+          if (m.name == QbKey("desc_id")) m.value->scalar = QbKey(desc);
+          else if (m.name == QbKey("mesh")) m.value->scalar = QbKey("models\\re_imp\\" + c.id + "\\body.skin");
+        }
+        arr->items.push_back(std::move(st));
+        ++count;
+      }
+      if (count > 0) {
+        PutQb(q, fb);
+        log(std::to_string(count) + " personaje(s) nuevo(s) registrado(s) desde mods/characters");
+      }
+    }
+  } catch (const std::exception& e) {
+    log(std::string("aviso CAS_Full_Body nativo: ") + e.what());
+  }
+
+  if (!added_bodies.empty()) {
+    try {
+      QbIn ct = FindQb(q, QbKey("WriteToBuffer_CompressionLookupTable_16"), QbKey("WriteToBuffer_CompressionLookupTable_16"));
+      auto* arr = ct.file.Find(QbKey("WriteToBuffer_CompressionLookupTable_16"))->value.get();
+      std::set<uint32_t> have_ct;
+      for (const auto& v : arr->items) have_ct.insert(v->scalar);
+      bool changed = false;
+      for (const auto& d : added_bodies) {
+        const uint32_t k = QbKey(d);
+        if (have_ct.insert(k).second && arr->items.size() < 0xFFFF) {
+          arr->items.push_back(Scalar(k));
+          changed = true;
+        }
+      }
+      if (changed) PutQb(q, ct);
+    } catch (const std::exception& e) {
+      log(std::string("aviso compression_table nativa: ") + e.what());
+    }
+  }
+}
+
 std::map<std::string, fs::path> RegisterSongs(const std::vector<SongPackage>& songs,
                                               const std::map<std::string, fs::path>& base, const fs::path& cache,
                                               const fs::path& order_file,
                                               const std::function<void(size_t)>& before_write, const Log& log,
-                                              const fs::path& icons, const DecodePng& decode) {
+                                              const fs::path& icons, const DecodePng& decode,
+                                              const std::vector<VirtualCasCharacter>& characters) {
   // Orden fijo: el de la primera vez que se vio cada cancion. Las nuevas, siempre al final.
   std::vector<std::string> order;
   {
@@ -464,6 +600,9 @@ std::map<std::string, fs::path> RegisterSongs(const std::vector<SongPackage>& so
   std::string stamp = std::string(kListBuild) + "\n";
   for (const auto& [n, p] : base) stamp += Stamp(p);
   if (!icons.empty()) for (const auto& p : Sorted(icons)) stamp += Stamp(p);
+  for (const auto& c : characters) {
+    stamp += "char:" + c.id + '|' + c.name + '|' + (c.female ? '1' : '0') + '|' + (c.has_ske ? '1' : '0') + '\n';
+  }
   for (const auto& id : order) {
     const auto it = by_id.find(id);
     if (it == by_id.end()) continue;
@@ -516,7 +655,7 @@ std::map<std::string, fs::path> RegisterSongs(const std::vector<SongPackage>& so
   const fs::path prev = cache / "anadidas.txt";
   // la partida depende de la lista: copiarla tambien si se quitan canciones que se habian anadido
   if (ReadText(prev) != added) before_write(count);
-  if (by_game.empty()) {
+  if (by_game.empty() && characters.empty()) {
     if (fresh) WriteText(order_file, order_text);
     WriteText(prev, added);
     WriteText(mark, stamp + "nada\n");
@@ -531,6 +670,7 @@ std::map<std::string, fs::path> RegisterSongs(const std::vector<SongPackage>& so
     QbIn src = FindQb(q, QbKey("gh_songlist"), QbKey("download_songlist_props"));
     const size_t had = lines.size();
     AddGames(src.file, games, by_game, lines);
+    AddNativeCharacters(q, src.file, characters, lines, log);
     src.file.items.push_back({qb::kInt, QbKey("re_icons_pak"), Scalar(pak.empty() ? 0 : 1)});
     try {
       PutQb(q, src);

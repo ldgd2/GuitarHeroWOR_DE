@@ -97,6 +97,9 @@ script ui_create_options
             screen_id = options_menu_id
             helper_text = qs(0x03ac90f0)
         }
+        if ScriptExists re_acc_add_option
+            re_acc_add_option
+        endif
         // Language: los textos traducidos que trae el juego (pak/qs_*). Se aplica al reiniciar.
         re_lang_text
         mainmenu_setup_option {

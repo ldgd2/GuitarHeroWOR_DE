@@ -365,3 +365,40 @@ SCREENS["pak/band_lobby.pak.xen"] = (
     descs.SCREENS["pak/band_lobby.pak.xen"][4])
 SCREENS["pak/fail_song.pak.xen"] = ("PAK/fail_song.pak.xen", ["dialog_box_alternate"], ventanas.fallo, [],
                                    descs.SCREENS["pak/fail_song.pak.xen"][4])
+
+
+_VH_PANEL = dict(texture="dialog_bg", rgba=[72, 64, 58, 240])
+
+
+def _estadisticas_vh(d: dict[str, Desc], im: str = "wt_det") -> None:
+    descs.estadisticas(d, im)
+    d["song_summary_details_gh5"].root.at("wt_leather").set(**_VH_PANEL)
+
+
+def _resultados_vh(d: dict[str, Desc]) -> None:
+    descs.resultados(d)
+    r = d["song_summary_single"].root
+    r.at("wt_leather").set(**_VH_PANEL)
+    f = r.at("frames_l")
+    f.at("career_meter/frame_anim/streak_frame").set(**_VH_PANEL)
+    f.at("challenges/challenge_frame/frame_texture_qp").set(**_VH_PANEL)
+    f.at("GHTracks/GHTracks_frame").set(**_VH_PANEL)
+    m = d["song_summary_multi"].root
+    m.at("wt_leather").set(**_VH_PANEL)
+    m.at("qp_band_award_menu/frame_bot").set(**_VH_PANEL)
+    m.at("award_and_career_frame/career_meter/transform_meter/song_summary_mainstats_bg").set(**_VH_PANEL)
+    m.at("GHTracks/GHTracks_frame").set(**_VH_PANEL)
+    k = m.at("right column")
+    for i in (1, 2, 3, 4):
+        k.at(f"player_stat_list/p{i}/song_summary_playerStats_BG_{i}").set(**_VH_PANEL)
+    d["song_summary_details_gh5"].root.at("wt_leather").set(**_VH_PANEL)
+
+
+_res_base = descs.SCREENS["pak/song_breakdown.pak.xen"]
+SCREENS["pak/song_breakdown.pak.xen"] = (
+    _res_base[0], _res_base[1], _resultados_vh,
+    {k: v for k, v in _res_base[3].items() if k != "wt_res_leather"}, _res_base[4])
+_det_base = descs.SCREENS["pak/song_summary_details.pak.xen"]
+SCREENS["pak/song_summary_details.pak.xen"] = (
+    _det_base[0], _det_base[1], _estadisticas_vh,
+    {k: v for k, v in _det_base[3].items() if k != "wt_det_leather"}, _det_base[4])

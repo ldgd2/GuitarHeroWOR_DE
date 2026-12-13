@@ -11,11 +11,13 @@ int re_vis_pending = 0    // 1 = lo elegido no es lo que esta cargado
 int re_vis_new0 = 0
 int re_vis_new1 = 0
 int re_vis_new2 = 0
+int re_vis_new3 = 0
 int re_vis_popup_shown = 0
 // re-wor escribe encima el nombre del tema: 63 letras de sitio
 string re_vis_text0 = "Warriors of Rock                                               "
 string re_vis_text1 = "Warriors of Rock                                               "
 string re_vis_text2 = "Warriors of Rock                                               "
+string re_vis_text3 = "Xbox One                                                       "
 
 script re_vis_open
     Change re_gfx_active = 3
@@ -37,6 +39,10 @@ script re_vis_row_text part = 0
             labels = [ w"Setlist" w"Lista de canciones" w"Liste des morceaux" w"Songliste" w"Scaletta" ]
             value = ($re_vis_text2)
             changed = ($re_vis_new2)
+        case 3
+            labels = [ w"Achievements" w"Logros" w"Succes" w"Erfolge" w"Obiettivi" ]
+            value = ($re_vis_text3)
+            changed = ($re_vis_new3)
     endswitch
     FormatText textname = text w"%a:   %b" a = (<labels> [ ($re_lang_boot) ]) b = <value>
     if (<changed> = 1)
@@ -80,7 +86,7 @@ script re_vis_create_screen
             { pad_right re_vis_change params = { part = <i> dir = 1 } }
         ]
         i = (<i> + 1)
-    repeat 3
+    repeat 4
     notes = [
         w"*  Applies after restarting the game"
         w"*  Se aplica al reiniciar el juego"

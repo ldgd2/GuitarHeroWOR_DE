@@ -261,13 +261,107 @@ script re_register_imported_profiles
     endif
 endscript
 
-// true si id es un personaje importado (re_imported_band_list)
-script re_is_imported_profile id = none
+int re_rand_p1 = 0
+int re_rand_p2 = 0
+int re_rand_p3 = 0
+int re_rand_p4 = 0
+
+script re_ensure_random_custom_profile
+    if CharacterProfileExists name = GH_Talent_random_custom
+        return
+    endif
+    if NOT ScriptExists re_imported_profile_items
+        return
+    endif
+    re_imported_profile_items
+    GetArraySize <items>
+    if (<array_size> = 0)
+        return
+    endif
+    first = (<items> [ 0 ])
+    prof = {
+        name = GH_Talent_random_custom
+        fullname = "Random Custom"
+        blurb = "Random Custom"
+        allowed_parts = [ bass drum guitar vocals ]
+        preset_icon = photo_Eddie
+        appearance = (<first>.appearance)
+    }
+    CharacterProfileRegister type = constant category = locked Profile = <prof> character_id_callback = agora_character_id_callback
+endscript
+
+script re_get_imported_band_list
+    if GlobalExists name = re_native_band_ids
+        GetArraySize ($re_native_band_ids)
+        if (<array_size> > 0)
+            return more_ids = ($re_native_band_ids) more_names = ($re_native_band_names)
+        endif
+    endif
     if ScriptExists re_imported_band_list
         re_imported_band_list
-        if ArrayContains array = <more_ids> contains = <id>
-            return true
+        return more_ids = <more_ids> more_names = <more_names>
+    endif
+    return more_ids = [ ] more_names = [ ]
+endscript
+
+script re_pick_random_char_id
+    re_get_imported_band_list
+    GetArraySize <more_ids>
+    if (<array_size> = 0)
+        return picked = none
+    endif
+    GetRandomValue name = idx a = 0 b = (<array_size> - 1) integer
+    return picked = (<more_ids> [ <idx> ])
+endscript
+
+script re_set_rand_flag player = 1 val = 0
+    switch <player>
+        case 1
+            Change re_rand_p1 = <val>
+        case 2
+            Change re_rand_p2 = <val>
+        case 3
+            Change re_rand_p3 = <val>
+        case 4
+            Change re_rand_p4 = <val>
+    endswitch
+endscript
+
+script re_pick_random_custom_for_song
+    if (($re_rand_p1) = 1)
+        re_pick_random_char_id
+        if NOT (<picked> = none)
+            SetPlayerInfo 1 character_id = <picked> character_savegame = 0
         endif
+    endif
+    if (($re_rand_p2) = 1)
+        re_pick_random_char_id
+        if NOT (<picked> = none)
+            SetPlayerInfo 2 character_id = <picked> character_savegame = 0
+        endif
+    endif
+    if (($re_rand_p3) = 1)
+        re_pick_random_char_id
+        if NOT (<picked> = none)
+            SetPlayerInfo 3 character_id = <picked> character_savegame = 0
+        endif
+    endif
+    if (($re_rand_p4) = 1)
+        re_pick_random_char_id
+        if NOT (<picked> = none)
+            SetPlayerInfo 4 character_id = <picked> character_savegame = 0
+        endif
+    endif
+endscript
+
+// true si id es un personaje importado (re_imported_band_list)
+script re_is_imported_profile id = none
+    if (<id> = GH_Talent_random_custom)
+        return true
+    endif
+    re_get_imported_band_list
+    if ArrayContains array = <more_ids> contains = <id>
+        return true
     endif
     return false
 endscript
@@ -372,7 +466,7 @@ script re_append_unique_profiles list = [ ] items = [ ]
     return array = <list>
 endscript
 
-hook is_allowed_part get_fullname_of_character is_venue_unlocked band_lobby_build_select_venue_submenu quickplay_choose_random_venue band_lobby_build_select_rocker_submenu band_lobby_add_characters_to_menu band_lobby_select_rocker LS_SetupVenueLights lightshow_zone_init
+hook is_allowed_part get_fullname_of_character is_venue_unlocked band_lobby_build_select_venue_submenu quickplay_choose_random_venue band_lobby_build_select_rocker_submenu band_lobby_add_characters_to_menu band_lobby_select_rocker LS_SetupVenueLights lightshow_zone_init load_venue
 
 // Los personajes importados valen para cualquier instrumento. El perfil registrado pierde allowed_parts
 // (ver re_register_imported_profiles) y sin esto la lista de rockeros no los muestra.
@@ -393,8 +487,11 @@ endscript
 // nombre de los importados (el perfil registrado puede no conservar fullname)
 script get_fullname_of_character
     if GotParam id
+        if (<id> = GH_Talent_random_custom)
+            return fullname = "Random Custom"
+        endif
         if re_is_imported_profile id = <id>
-            re_imported_band_list
+            re_get_imported_band_list
             GetArraySize <more_ids>
             i = 0
             begin
@@ -461,6 +558,7 @@ endscript
 script band_lobby_add_characters_to_menu
     re_register_ghwt_assets
     re_apply_band_members
+    re_ensure_random_custom_profile
     // El original devuelve focus_index, menu_index y array (las filas del menu): hay que devolverlas o
     // la lista de rockeros sale vacia. profile_list (de CharacterProfileGetList) no se modifica:
     // anadirle ids con AddArrayElement cerraba el juego (AV en sub_823990F0). Los importados se anaden
@@ -468,8 +566,15 @@ script band_lobby_add_characters_to_menu
     re_orig_band_lobby_add_characters_to_menu <...>
     if GotParam profile_list
         if NOT GotParam band_leader_character_grab
-            if ScriptExists re_imported_band_list
-                re_imported_band_list
+            if CharacterProfileExists name = GH_Talent_random_custom
+                rand_ids = [ GH_Talent_random_custom ]
+                if re_ids_missing list = <profile_list> ids = <rand_ids>
+                    re_orig_band_lobby_add_characters_to_menu <...> profile_list = <rand_ids> focus_index = <focus_index> menu_index = <menu_index> array = <array>
+                endif
+            endif
+            re_get_imported_band_list
+            GetArraySize <more_ids>
+            if (<array_size> > 0)
                 if re_ids_missing list = <profile_list> ids = <more_ids>
                     re_orig_band_lobby_add_characters_to_menu <...> profile_list = <more_ids> focus_index = <focus_index> menu_index = <menu_index> array = <array>
                 endif
@@ -506,7 +611,37 @@ script re_ids_missing list = [ ] ids = [ ]
 endscript
 
 script band_lobby_select_rocker
-    re_register_ghwt_assets
-    re_apply_band_members
+    KillSpawnedScript name = re_lobby_rocker_apply
+    SpawnScriptNow re_lobby_rocker_apply params = { <...> }
+endscript
+
+script re_lobby_rocker_apply
+    Wait 15 gameframes
+    target_p = 1
+    if GotParam player
+        target_p = <player>
+    elseif GotParam submenu_index
+        FormatText checksumname = sm_data "band_lobby_submenu_data_%i" i = <submenu_index>
+        if GlobalExists name = <sm_data>
+            target_p = ($<sm_data>.player)
+        endif
+    endif
+    if GotParam character_id
+        if (<character_id> = GH_Talent_random_custom)
+            re_set_rand_flag player = <target_p> val = 1
+            re_pick_random_char_id
+            if NOT (<picked> = none)
+                re_orig_band_lobby_select_rocker <...> character_id = <picked>
+                return
+            endif
+        else
+            re_set_rand_flag player = <target_p> val = 0
+        endif
+    endif
     re_orig_band_lobby_select_rocker <...>
+endscript
+
+script load_venue
+    re_pick_random_custom_for_song
+    re_orig_load_venue <...>
 endscript

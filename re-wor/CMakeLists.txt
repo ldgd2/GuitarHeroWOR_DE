@@ -64,6 +64,7 @@ set(REWOR_SOURCES
     src/de/gfx_options.cpp
     src/de/controls_menu.cpp
     src/de/visual_menu.cpp
+    src/de/account_manager.cpp
     src/de/shader_packs.cpp
     src/de/postfx_looks.cpp
     src/de/frame_pacing.cpp
@@ -85,6 +86,8 @@ set(REWOR_SOURCES
     src/de/devmap_probe.cpp
     src/de/d3d_tap.cpp
     src/de/framecap.cpp
+    src/de/screenshot.cpp
+    src/de/achievement_fx.cpp
     src/de/generated_fixes.cpp
     src/de/mod_manager.cpp
     # Native Graphics Architecture (Fase 2: Device Map & State Extractor)
@@ -117,6 +120,7 @@ set(REWOR_SOURCES
     src/mods/qb_data.cpp
     src/mods/mod_preloader.cpp
     src/mods/virtual_cas.cpp
+    src/mods/wt_char_convert.cpp
     src/mods/song_packages.cpp
     src/mods/song_objects.cpp
     src/mods/vfs_mod_loader.cpp
@@ -176,7 +180,7 @@ target_link_libraries(re_wor PRIVATE
 )
 
 if(WIN32)
-    target_link_libraries(re_wor PRIVATE winmm synchronization d3d11 d3d12 dxgi d3dcompiler dxguid ole32 shell32)
+    target_link_libraries(re_wor PRIVATE winmm synchronization d3d11 d3d12 dxgi d3dcompiler dxguid ole32 shell32 windowscodecs)
 endif()
 
 if(REWOR_ENABLE_DISCORD_RPC)
@@ -276,6 +280,7 @@ add_executable(song_packages_test EXCLUDE_FROM_ALL
     src/mods/game_icons.cpp
     src/mods/mod_preloader.cpp
     src/mods/virtual_cas.cpp
+    src/mods/wt_char_convert.cpp
     src/mods/song_packages.cpp
     src/mods/song_objects.cpp)
 target_include_directories(song_packages_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/src

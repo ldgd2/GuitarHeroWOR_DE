@@ -91,7 +91,7 @@ class AssetDecoderTests(unittest.TestCase):
             obj = export_msb_to_obj(msb, Path(tmp) / "test.obj", scale=1.0)
             txt = obj.read_text(encoding="utf-8")
             self.assertIn("v 1.000000 2.000000 0.000000", txt)
-            self.assertIn("f 1/1 2/2 3/3", txt)
+            self.assertIn("f 1/1/1 2/2/2 3/3/3", txt)
 
 
 if __name__ == "__main__":

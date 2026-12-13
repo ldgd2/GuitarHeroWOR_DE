@@ -5,6 +5,8 @@
 
 #include <filesystem>
 #include <memory>
+#include <string>
+#include <vector>
 
 namespace rex::filesystem {
 class Device;
@@ -13,10 +15,20 @@ class Entry;
 
 namespace re_wor::mods {
 
+struct VirtualCasCharacter {
+  std::string id;
+  std::string name;
+  bool female = false;
+  bool has_ske = false;
+  bool has_ske2 = false;
+};
+
 struct VirtualCasEntries {
   std::unique_ptr<rex::filesystem::Entry> pak_entry;
   std::unique_ptr<rex::filesystem::Entry> pab_entry;
 };
+
+std::vector<VirtualCasCharacter> ScanVirtualCasCharacters(const std::filesystem::path& mods_dir);
 
 VirtualCasEntries BuildVirtualCasEntries(rex::filesystem::Device* device,
                                          const std::filesystem::path& assets_dir,

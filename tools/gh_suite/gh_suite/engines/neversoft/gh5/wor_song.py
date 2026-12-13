@@ -627,13 +627,7 @@ def build_replacement_pak(template_pak: bytes, target: str, song: WtSong, facial
     notas = sorted(n.time for n in chart.notes.get(("guitar", "expert"), []))
     linea = band_loops.linea_de_bucles(juegos, notas, chart.vocals,
                                        band_loops.wt_sections(wt_qb, song.name, chart.fretbars), chart.fretbars)
-    propios_de_wt = {ev.get(K_PARAMS).get(K_NAME) for ev in extra if ev.get(K_SCR) == PLAY_LOOP}
-    for musico in band_loops.MUSICOS:       # la cancion ya trae sus Band_PlayLoop: mandan los suyos
-        if qbkey(musico) in propios_de_wt:
-            linea[musico] = [(ev.get(K_TIME, 0), ev.get(K_PARAMS).get(_LOOP_A)) for ev in extra
-                             if ev.get(K_SCR) == PLAY_LOOP and ev.get(K_PARAMS).get(K_NAME) == qbkey(musico)
-                             and ev.get(K_PARAMS).get(_LOOP_A) in wor_role_loops().get(qbkey(musico), {})] \
-                or linea.get(musico, [])
+    linea.update(band_loops.de_la_cancion(extra))
     extra = [ev for ev in extra if ev.get(K_SCR) != PLAY_LOOP]
     loops = band_loops.coloca(linea, tramos, paradas)
     informe["bucles"] = len(loops)

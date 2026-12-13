@@ -35,8 +35,8 @@ ALIAS = {"damnit": "dammit", "jeffs": "jeff", "chrisv": "chrisvance", "dvdicus":
          "bleed": "bleedme", "4horse": "4horsemen", "fourhorse": "4horsemen", "areyougonna": "areyou",
          "hotblooded": "hot", "demolition": "lowkey"}
 HUECO_VOZ = 7000         # ms sin voz a partir de los cuales el cantante pasa a un bucle de no cantar
-MIN_BUCLE = 8000         # no se cambia de bucle antes de esto
-SECCION = 24000          # una seccion mas larga se parte para cambiar de bucle
+MIN_BUCLE = 6000         # no se cambia de bucle antes de esto
+SECCION = 14000          # una seccion mas larga se parte para cambiar de bucle
 
 
 def wor_note_times(note: bytes, section: str = "guitarexpertinstrument") -> list[int]:
@@ -79,6 +79,9 @@ def _nombres() -> tuple[dict[int, str], dict[int, str]]:
     return {int(k, 16): v for k, v in d["bucles_wor"].items()}, {qbkey(n): n for n in d["juegos"]}
 
 
+IDLE_LOOPS = {0x3A62B2D2, 0xA36BE368, 0xFF130351, 0x6451B814}  # notempo / notplaying: no son bucles de actuacion
+
+
 @lru_cache(None)
 def catalogo(musico: str) -> tuple[Bucle, ...]:
     from wor_song import loop_companions, wor_role_loops
@@ -86,6 +89,8 @@ def catalogo(musico: str) -> tuple[Bucle, ...]:
     nombres = _nombres()[0]
     out = []
     for k in wor_role_loops().get(qbkey(musico), {}):
+        if k in IDLE_LOOPS:
+            continue
         n = nombres.get(k, "")
         inter, estilo, canta, tempo = _partes(n)
         if k in con_camaras and n.startswith(("guit_", "sing_")) and estilo:
@@ -172,10 +177,17 @@ def linea_de_bucles(juegos: dict[str, int], notas: list[int], vocals: list, secc
     bpm = 60000 / statistics.median(pasos) if pasos else 120.0
     out: dict[str, list[tuple[int, int]]] = {}
     for i, musico in enumerate(MUSICOS):
-        tocar = elige(musico, juegos.get(musico), bpm, True, 3)
+        tocar = elige(musico, juegos.get(musico), bpm, True, 4)
         if not tocar:
             continue
         pl = [(t, tocar[(j + i) % len(tocar)] if j else tocar[0]) for j, t in enumerate(_limites(secciones, ini, fin))]
+        if ini > 2500:
+            if musico == "vocalist":
+                esp0 = elige(musico, juegos.get(musico), bpm, False, 1)
+                if esp0:
+                    pl.insert(0, (500, esp0[0]))
+            else:
+                pl.insert(0, (500, tocar[(i + 1) % len(tocar)]))
         if musico == "vocalist":
             esperar = elige(musico, juegos.get(musico), bpm, False, 2)
             for j, (a, b) in enumerate(_huecos_de_voz(vocals, ini, fin) if vocals and esperar else []):
@@ -207,13 +219,13 @@ def de_la_cancion(eventos: list) -> dict[str, list[tuple[int, int]]]:
         if m is None:
             continue
         a = p.get(LOOP_A)
-        if a is not None and a in rl.get(qbkey(m), {}):
+        if a is not None and a not in IDLE_LOOPS and a in rl.get(qbkey(m), {}):
             ult[m] = a
         if m in ult:
             pl = out.setdefault(m, [])
             if not pl or pl[-1][1] != ult[m]:
                 pl.append((int(ev.get(K_TIME, 0)), ult[m]))
-    return out
+    return {m: pl for m, pl in out.items() if any(b not in IDLE_LOOPS for _, b in pl)}
 
 
 def coloca(linea: dict[str, list[tuple[int, int]]], clips: list[tuple[int, int, set[int]]],

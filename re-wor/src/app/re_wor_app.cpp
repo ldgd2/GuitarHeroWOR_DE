@@ -14,6 +14,7 @@
 #include "de/de_hooks.hpp"
 #include "de/de_panel.hpp"
 #include "de/qb_bridge.hpp"
+#include "de/account_manager.hpp"
 #include "de/gfx_options.hpp"
 #include "de/edfx.hpp"
 #include "de/ui3d.hpp"
@@ -21,7 +22,9 @@
 #include "de/startup_controls.hpp"
 #include "de/battle_input.hpp"
 #include "de/render_sandbox.hpp"
+#include "de/screenshot.hpp"
 #include "de/d3d_tap.hpp"
+#include "de/achievement_fx.hpp"
 #include <rex/ui/presenter.h>
 #ifdef _WIN32
 #include <rex/ui/d3d12/d3d12_provider.h>
@@ -184,6 +187,7 @@ void ReWorApp::OnPreSetup(rex::RuntimeConfig& config) {
 
 void ReWorApp::OnPostSetup() {
   TRACE("[ReWorApp::OnPostSetup] XEX loaded, runtime ready");
+  re_wor::de::accounts::ApplyActiveProfile();
 
   // RELOJ DEL GUEST (causa de la "camara lenta"):
   // El exe enlaza su PROPIA copia de rexcore (clock.cpp) y la DLL del runtime
@@ -362,6 +366,15 @@ void ReWorApp::OnPostSetup() {
   TRACE("[ReWorApp::OnPostSetup] Setup completed successfully");
 }
 
+std::unique_ptr<rex::ui::AchievementNotificationDialog>
+ReWorApp::CreateAchievementNotificationDialog() {
+  if (!imgui_drawer() || !immediate_drawer() || !runtime()) {
+    return nullptr;
+  }
+  return std::make_unique<re_wor::de::achievementfx::XboxToastDialog>(
+      imgui_drawer(), immediate_drawer(), runtime());
+}
+
 void ReWorApp::OnCreateDialogs(rex::ui::ImGuiDrawer* imgui) {
   re_wor::de::CreateFpsCounter(imgui);   // [graphics] show_fps (Options > Graphics > Show FPS)
   // Panel de la Definitive Edition (controles, mods, musica/skins, dev). Tecla en [hotkeys].panel.
@@ -369,12 +382,15 @@ void ReWorApp::OnCreateDialogs(rex::ui::ImGuiDrawer* imgui) {
   rex::ui::RegisterBind("bind_de_panel", re_wor::de::HotkeyOr(hk.panel, "F8"), "Panel Definitive Edition",
                         [this, imgui]() { re_wor::de::DePanelDialog::Toggle(imgui, runtime()); });
 
-  // F6: abre el menu de depuracion original de Neversoft y la pestana Dev del panel
-  rex::ui::RegisterBind("bind_debug_menu", re_wor::de::HotkeyOr(hk.debug_menu, "F6"),
-                        "Menu de depuracion", [this, imgui]() {
-    re_wor::de::qb_bridge::OpenDebugMenu();
-    re_wor::de::DePanelDialog::Toggle(imgui, runtime(), 4);
-  });
+  // C: captura de pantalla del juego -> PNG en <juego>/capturas/ (tecla configurable: bind_screenshot)
+  re_wor::de::screenshot::Install(runtime(), window() ? window()->GetNativeWindowHandle() : nullptr);
+
+  // F9/F10: prueba de la animacion de logros Xbox One (no desbloquea nada real)
+  rex::ui::RegisterBind("bind_ach_test", "F9", "Probar logro (normal)",
+                        [this]() { re_wor::de::achievementfx::TriggerTest(runtime(), false); });
+  rex::ui::RegisterBind("bind_ach_test_rare", "F10", "Probar logro (rare)",
+                        [this]() { re_wor::de::achievementfx::TriggerTest(runtime(), true); });
+
   // Capa de efectos del editor de canciones (EDFX): siempre presente, solo dibuja durante las canciones que
   // traen un .edfx. Se borra sola con el drawer.
   new re_wor::de::edfx::EdfxOverlay(imgui);
@@ -383,16 +399,9 @@ void ReWorApp::OnCreateDialogs(rex::ui::ImGuiDrawer* imgui) {
   re_wor::de::battle_input::SetRuntime(runtime());
   new re_wor::de::ui3d::Ui3dOverlay(imgui);
   new re_wor::de::loading_anim::LoadingAnimOverlay(imgui);
-  // Atajos del SDK (ya registrados con sus teclas de fabrica): se aplican las del toml.
-  const std::pair<const char*, std::string> sdk_binds[] = {
-      {"bind_debug_overlay", re_wor::de::HotkeyOr(hk.perf_overlay, "F9")},
-      {"bind_settings", re_wor::de::HotkeyOr(hk.settings, "F10")},
-      {"bind_console", re_wor::de::HotkeyOr(hk.console, "Backtick")},
-      {"bind_achievements", re_wor::de::HotkeyOr(hk.achievements, "F7")}};
-  for (const auto& [name, key] : sdk_binds) {
-    if (!rex::cvar::SetFlagByName(name, key)) {
-      TRACE("[ReWorApp] No se pudo asignar " << name << " = " << key);
-    }
+  // Desactivar atajos de menus de pruebas/debug del SDK (F7, F9, F10, F12, Backtick)
+  for (const char* name : {"bind_debug_overlay", "bind_settings", "bind_console", "bind_achievements"}) {
+    rex::ui::UnregisterBind(name);
   }
 #ifdef _WIN32
   HWND hwnd = static_cast<HWND>(window()->GetNativeWindowHandle());

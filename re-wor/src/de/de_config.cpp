@@ -260,6 +260,8 @@ void Load() {
       c.visual.menus = (*vis)["menus"].value_or(c.visual.menus);
       c.visual.hud = (*vis)["hud"].value_or(c.visual.hud);
       c.visual.setlist = (*vis)["setlist"].value_or(c.visual.setlist);
+      c.visual.achievements = (*vis)["achievements"].value_or(c.visual.achievements);
+      if (c.visual.achievements != "xbox360") c.visual.achievements = "xbox_one";
     }
     if (auto band = tbl["band"].as_table()) {
       c.band.vocalist = NormalizeRockerName((*band)["vocalist"].value_or(c.band.vocalist));
@@ -436,7 +438,10 @@ bool Save() {
     game_tbl.insert("ui_theme", c.game.ui_theme);
   }
   root.insert("game", std::move(game_tbl));
-  root.insert("visual", toml::table{{"menus", c.visual.menus}, {"hud", c.visual.hud}, {"setlist", c.visual.setlist}});
+  root.insert("visual", toml::table{{"menus", c.visual.menus},
+                                    {"hud", c.visual.hud},
+                                    {"setlist", c.visual.setlist},
+                                    {"achievements", c.visual.achievements}});
   root.insert("band", std::move(band_tbl));
   root.insert("performance", std::move(perf));
   root.insert("hotkeys", std::move(hotkeys));

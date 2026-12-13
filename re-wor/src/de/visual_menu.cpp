@@ -15,11 +15,13 @@
 
 namespace re_wor::de::visual {
 namespace {
-constexpr int kParts = 3;
+constexpr int kParts = 4;
 constexpr size_t kRoom = 63;   // letras de re_vis_text<N> en options_visual.q
-const char* const kPart[kParts] = {"menus", "hud", "setlist"};
+const char* const kPart[kParts] = {"menus", "hud", "setlist", "achievements"};
 
-std::string& Field(VisualConfig& v, int i) { return i == 0 ? v.menus : i == 1 ? v.hud : v.setlist; }
+std::string& Field(VisualConfig& v, int i) {
+  return i == 0 ? v.menus : i == 1 ? v.hud : i == 2 ? v.setlist : v.achievements;
+}
 
 // Los textos estrechos del motor solo pintan ASCII: las letras con tilde se quedan sin ella
 std::string Ascii(const std::string& s) {
@@ -35,6 +37,9 @@ std::string Ascii(const std::string& s) {
 
 // {carpeta, nombre}: primero Warriors of Rock y despues los temas instalados que tienen esa parte
 std::vector<std::pair<std::string, std::string>> Choices(int part) {
+  if (part == 3) {
+    return {{"xbox_one", "Xbox One"}, {"xbox360", "Xbox 360"}};
+  }
   std::vector<std::pair<std::string, std::string>> out{{"", "Warriors of Rock"}};
   for (const auto& m : ModManager::Instance().List())
     if (m.enabled && std::find(m.ui_parts.begin(), m.ui_parts.end(), kPart[part]) != m.ui_parts.end())
@@ -81,8 +86,9 @@ void Tick(uint8_t* base) {
     const size_t at = index(list, Field(cur, i)), was = index(list, Field(boot, i));
     const std::string id = std::to_string(i);
     qb_bridge::WriteTextGlobal("re_vis_text" + id, base, list[at].second, kRoom);
-    qb_bridge::WriteIntGlobal("re_vis_new" + id, base, at != was);
-    pending = pending || at != was;
+    const bool needs_restart = (i != 3) && (at != was);
+    qb_bridge::WriteIntGlobal("re_vis_new" + id, base, needs_restart);
+    pending = pending || needs_restart;
   }
   qb_bridge::WriteIntGlobal("re_vis_pending", base, pending);
   qb_bridge::WriteIntGlobal("re_vis_req", base, 0);

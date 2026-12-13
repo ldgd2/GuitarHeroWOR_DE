@@ -185,12 +185,12 @@ struct GraphicsConfig {
 struct HotkeyConfig {
   std::string panel = "F8";          // panel de la Definitive Edition
   std::string fullscreen = "F11";    // pantalla completa
-  std::string perf_overlay = "F9";   // overlay de rendimiento (SDK; de fabrica F3)
-  std::string settings = "F10";      // ajustes avanzados / cvars (SDK; de fabrica F4)
-  std::string console = "Backtick";  // consola (SDK)
-  std::string achievements = "F7";   // logros (SDK)
+  std::string perf_overlay = "";     // desactivado por defecto
+  std::string settings = "";         // desactivado por defecto
+  std::string console = "";          // desactivado por defecto
+  std::string achievements = "";     // desactivado por defecto
   std::string skip_intro = "F";      // saltar los videos del arranque
-  std::string debug_menu = "F6";     // menu debug original Neversoft
+  std::string debug_menu = "";       // desactivado por defecto
 };
 
 // Seccion [game]. language: idioma de los textos del juego. WoR trae los textos en ingles (pak/qs), frances
@@ -214,6 +214,7 @@ struct BandConfig {
 // Warriors of Rock. Requiere reiniciar: los archivos y scripts de los temas entran al arrancar.
 struct VisualConfig {
   std::string menus, hud, setlist;
+  std::string achievements = "xbox_one";  // "xbox_one" | "xbox360"
 };
 
 struct Config {

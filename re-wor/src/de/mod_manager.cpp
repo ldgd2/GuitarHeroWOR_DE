@@ -410,12 +410,14 @@ std::vector<std::pair<std::string, std::filesystem::path>> ModManager::SongFiles
       if (const auto p = base(n); std::filesystem::exists(p, ec)) qb[n] = p;
     }
     if (!qb.count("qb.pak.xen") || !qb.count("qb.pab.xen")) throw std::runtime_error("faltan data/pak/qb.pak.xen y qb.pab.xen");
+    const auto cas_chars = mods::ScanVirtualCasCharacters(root_);
     for (const auto& [n, p] : mods::RegisterSongs(songs, qb, cache, root_ / "songs" / "orden.txt", BackupSave,
                                                   [](const std::string& m) { TRACE("[Canciones] " << m); },
                                                   re_wor::core::get_executable_directory() / "icon",
                                                   [](const mods::Bytes& f, int& w, int& h) {
                                                     return rex::ui::DecodeImageRGBA(f.data(), f.size(), w, h);
-                                                  }))
+                                                  },
+                                                  cas_chars))
       out.emplace_back("data\\pak\\" + n, p);
   } catch (const std::exception& e) {
     TRACE("[Canciones] no se pudo registrar la lista: " << e.what());

@@ -23,6 +23,7 @@
 #include "core/crash_handler.hpp"
 #include "core/path_resolver.hpp"
 #include "mods/mod_preloader.hpp"
+#include "de/achievement_fx.hpp"
 #include "de/de_config.hpp"
 #include "de/de_hooks.hpp"
 #include "de/edfx.hpp"
@@ -1577,6 +1578,30 @@ void DePanelDialog::DrawGraphicsTab() {
     Row(s.label);
     if (ImGui::SliderFloat((std::string("##") + s.label).c_str(), s.v, s.lo, s.hi, "%.2f")) changed = true;
     if (s.hint) Hint(s.hint);
+  }
+
+  Section("Logros (Visual)");
+  {
+    std::string cur_ach;
+    {
+      std::lock_guard lock(Mutex());
+      cur_ach = cfg.visual.achievements;
+    }
+    const char* ach_styles[] = {"Xbox One", "Xbox 360"};
+    int aidx = (cur_ach == "xbox360") ? 1 : 0;
+    Row("Estilo de logros");
+    if (ImGui::Combo("##ach_style", &aidx, ach_styles, 2)) {
+      {
+        std::lock_guard lock(Mutex());
+        cfg.visual.achievements = aidx ? "xbox360" : "xbox_one";
+      }
+      Save();
+    }
+    Row("Probar animacion");
+    if (ImGui::Button("Normal (F9)")) achievementfx::TriggerTest(runtime_, false);
+    ImGui::SameLine();
+    if (ImGui::Button("Raro (F10)")) achievementfx::TriggerTest(runtime_, true);
+    Hint("Se aplica al instante arriba en la pantalla.");
   }
   ImGui::EndChild();
 

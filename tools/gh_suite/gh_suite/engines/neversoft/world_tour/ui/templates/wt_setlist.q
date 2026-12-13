@@ -284,7 +284,7 @@ script songlist_options_add_item
     if GetScreenElementChildren id = songlist_options_vmenu
         GetArraySize <children>
         row = (<children> [ (<array_size> - 1) ])
-        <row> :SE_SetProps menurow_txt_item_font = fontgrid_text_a6 menurow_txt_item_rgba = @colores.opcion@ menurow_txt_item_dims = (360.0, 40.0)
+        <row> :SE_SetProps menurow_txt_item_font = fontgrid_text_a6 menurow_txt_item_rgba = @colores.opcion@ menurow_txt_item_dims = (360.0, 40.0) z_priority = 10.0
     endif
 endscript
 

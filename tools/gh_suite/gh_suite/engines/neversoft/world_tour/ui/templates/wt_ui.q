@@ -423,6 +423,9 @@ endscript
 
 // ------------------------------------------------------------------------------- enganches de WoR
 script create_main_menu_elements do_not_add_friend_feed = 0
+    if NOT ScriptExists re_fe_build_screen
+        Change re_wt_menu_enable = 0
+    endif
     if ($re_wt_menu_enable = 0)
         re_orig_create_main_menu_elements <...>
         return
@@ -448,6 +451,9 @@ script destroy_main_menu
 endscript
 
 script ui_create_mainmenu_spawned selected_index = 0
+    if NOT ScriptExists re_fe_build_screen
+        Change re_wt_menu_enable = 0
+    endif
     if ($re_wt_menu_enable = 0)
         re_orig_ui_create_mainmenu_spawned <...>
         return

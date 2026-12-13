@@ -44,6 +44,12 @@ icono = "world_tour.png"
 alias = ["GHWT", "World Tour", "Guitar Hero 4"]
 
 [[juego]]
+id = "ghwtdlc"
+nombre = "Guitar Hero World Tour DLC"
+icono = "world_tour.png"
+alias = ["wt_dlc", "ghwtdlc", "GHWT DLC", "World Tour DLC"]
+
+[[juego]]
 id = "ghm"
 wor = "gh4_1"
 nombre = "Guitar Hero: Metallica"

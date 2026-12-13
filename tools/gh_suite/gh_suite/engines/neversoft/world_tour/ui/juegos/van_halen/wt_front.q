@@ -40,6 +40,10 @@ script re_wt_shell_view screen_id = none
             return found = 1 surface = opciones cam = opciones spacing = 0
         case re_vis_menu_id
             return found = 1 surface = opciones cam = opciones spacing = 0
+        case re_acc_menu_id
+            return found = 1 surface = opciones cam = opciones spacing = 0
+        case re_acc_new_menu_id
+            return found = 1 surface = opciones cam = opciones spacing = 0
         case mainmenu_play_id
             return found = 1 surface = opciones cam = opciones spacing = 0
         case mainmenu_create_id

@@ -1,0 +1,271 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Xbox 360 Achievement</title>
+<style>
+  @font-face { font-family: 'Convection'; src: url('assets/ConvectionRegular.ttf'); }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: #1b1b1b; color: #ddd;
+    font-family: 'Segoe UI', system-ui, sans-serif;
+    display: flex; flex-direction: column; align-items: center; gap: 14px;
+    min-height: 100vh; padding: 24px;
+  }
+  h1 { font-size: 18px; font-weight: 600; margin: 8px 0 0; }
+  #stage {
+    position: fixed; left: 50%; bottom: 12px; transform: translateX(-50%);
+    width: 620px; height: 120px; cursor: pointer;
+  }
+  #cv { width: 620px; height: 120px; display: block; }
+  .panel {
+    display: flex; flex-wrap: wrap; gap: 10px; justify-content: center;
+    max-width: 720px; margin-top: 130px;
+  }
+  .panel label { display: flex; flex-direction: column; font-size: 12px; gap: 3px; }
+  .panel input, .panel select {
+    background: #2c2c2c; color: #eee; border: 1px solid #444; border-radius: 4px;
+    padding: 6px 8px; font-size: 13px; min-width: 140px;
+  }
+  button {
+    background: #107c10; color: #fff; border: 0; border-radius: 4px;
+    padding: 8px 16px; font-size: 14px; cursor: pointer;
+  }
+  button:hover { background: #129011; }
+  button.secondary { background: #3a3a3a; }
+  button.secondary:hover { background: #4a4a4a; }
+  #hint { font-size: 12px; color: #888; }
+</style>
+</head>
+<body>
+<h1>Xbox 360 Achievement</h1>
+
+<div id="stage"><canvas id="cv" width="620" height="120"></canvas></div>
+<div id="hint">Click en el aviso para cerrarlo (modo bucle). Frames: assets/00X.png &middot; Sonido: AchievementSound.wav &middot; Fuente: ConvectionRegular.ttf</div>
+
+<div class="panel">
+  <label>Nombre del logro
+    <input id="in_name" value="Poet and Thinker">
+  </label>
+  <label>Gamerscore
+    <input id="in_score" type="number" value="100">
+  </label>
+  <label>Descripci&oacute;n
+    <input id="in_desc" value="Get caught sleeping while on duty by your boss.">
+  </label>
+  <label>Icono del logro
+    <input type="file" id="in_icon" accept="image/png,image/*">
+  </label>
+  <label>Modo
+    <select id="in_mode">
+      <option value="stay" selected>Quedarse hasta click</option>
+      <option value="once">Una vez</option>
+      <option value="endless">En bucle infinito</option>
+    </select>
+  </label>
+  <label>&nbsp;
+    <button id="btn_play">Mostrar</button>
+  </label>
+  <label>&nbsp;
+    <button id="btn_stop" class="secondary">Detener</button>
+  </label>
+</div>
+
+<script>
+'use strict';
+const W = 620, H = 120, FRAMES = 184, FPS_MS = 1000 / 30;
+const cv = document.getElementById('cv');
+const ctx = cv.getContext('2d');
+
+// ---------- assets ----------
+const frames = [];
+for (let i = 1; i <= FRAMES; i++) {
+  const img = new Image();
+  img.src = 'assets/' + String(i).padStart(3, '0') + '.png';
+  frames.push(img);
+}
+// icono del logro: el que elija el usuario (file input) o el del parametro ?icon=
+let iconImg = null;
+const iconInput = document.getElementById('in_icon');
+iconInput.addEventListener('change', () => {
+  const f = iconInput.files[0];
+  if (!f) return;
+  const url = URL.createObjectURL(f);
+  const img = new Image();
+  img.onload = () => { iconImg = img; };
+  img.src = url;
+});
+
+// ---------- audio ----------
+let actx = null, sndBuf = null;
+async function initAudio() {
+  if (actx) return;
+  actx = new (window.AudioContext || window.webkitAudioContext)();
+  const r = await fetch('assets/AchievementSound.wav');
+  sndBuf = await actx.decodeAudioData(await r.arrayBuffer());
+}
+function playSound() {
+  if (!actx || !sndBuf) return;
+  const s = actx.createBufferSource(); s.buffer = sndBuf; s.connect(actx.destination); s.start();
+}
+
+// ---------- state ----------
+let mode = 'stay';            // 'once' | 'stay' | 'endless'
+let i = 0, part = 'in', showFirst = true, cancelled = false, stopped = true;
+let soundPlayed = false, timer = null, lastT = 0;
+
+// alpha del texto segun el frame y la parte de la animacion (port del C++)
+// Devuelve {a, which}: which = 'title' | 'desc' | null
+function textAt(fi) {
+  const pick = (a64, a128, a192, lo, hi) => {
+    if (fi === a64[0] || fi === a64[1]) return 64;
+    if (fi === a128[0] || fi === a128[1]) return 128;
+    if (fi === a192[0] || fi === a192[1]) return 192;
+    if (fi >= lo && fi <= hi) return 255;
+    return 0;
+  };
+  if (mode === 'once' || mode === 'endless') {
+    // modo OneTime: titulo frames 10..96, descripcion 97..175 (else-if del C++)
+    const t = pick([10, 96], [11, 95], [12, 94], 13, 93);
+    if (t) return { a: t, which: 'title' };
+    const d = pick([97, 175], [98, 174], [99, 173], 100, 172);
+    if (d) return { a: d, which: 'desc' };
+    return null;
+  }
+  const sets = {
+    in:   { a: [10, 143], b: [11, 142], c: [12, 141], lo: 13, hi: 140 },
+    stay: { a: [24, 143], b: [25, 142], c: [26, 141], lo: 27, hi: 140 },
+    out:  { a: [24, 175], b: [25, 174], c: [26, 173], lo: 27, hi: 172 },
+  };
+  const s = sets[part];
+  const a = pick(s.a, s.b, s.c, s.lo, s.hi);
+  return a ? { a, which: showFirst ? 'title' : 'desc' } : null;
+}
+
+// alpha del logo segun frame (port de los ImageAttributes 25/50/75/100)
+function logoAlpha(fi) {
+  const z = mode === 'once' || mode === 'endless'
+    ? [[24,51,84,111,144,161],[25,50,85,110,145,160],[26,49,86,109,146,159]]
+    : [[24,51,84,111,145,161],[25,50,85,110,146,160],[26,49,86,109,147,159]];
+  const r100 = mode === 'once' || mode === 'endless'
+    ? [[27,48],[87,108],[147,158]] : [[27,48],[87,108],[148,158]];
+  if (z[0].includes(fi)) return 0.25;
+  if (z[1].includes(fi)) return 0.50;
+  if (z[2].includes(fi)) return 0.75;
+  if (r100.some(([a,b]) => fi >= a && fi <= b)) return 1.0;
+  return 0;
+}
+
+function drawText() {
+  const t = textAt(i);
+  if (!t) return;
+  const name = document.getElementById('in_name').value || 'Achievement';
+  const score = document.getElementById('in_score').value || '0';
+  ctx.globalAlpha = t.a / 255;
+  ctx.fillStyle = '#fff';
+  ctx.textBaseline = 'middle';
+  if (t.which === 'title') {
+    // titulo: 2 lineas bold 28, izquierda x=120 (font1 del original)
+    ctx.font = 'bold 28px Convection, sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText('Achievement unlocked', 120, 42);
+    ctx.fillText(score + 'G - ' + name, 120, 76);
+  } else {
+    // descripcion: 20px centrada en el mismo rect (font2)
+    ctx.font = '20px Convection, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(document.getElementById('in_desc').value, 320, 59);
+  }
+  ctx.globalAlpha = 1;
+}
+
+function drawLogo() {
+  const a = logoAlpha(i);
+  if (!a || !iconImg || !iconImg.complete || !iconImg.naturalWidth) return;
+  // se dibuja en el hueco del circulo (41,35) en una caja de 49x49, manteniendo aspecto
+  const box = 49, cx = 41 + box / 2, cy = 35 + box / 2;
+  const s = Math.min(box / iconImg.naturalWidth, box / iconImg.naturalHeight);
+  const w = iconImg.naturalWidth * s, h = iconImg.naturalHeight * s;
+  ctx.globalAlpha = a;
+  ctx.drawImage(iconImg, cx - w / 2, cy - h / 2, w, h);
+  ctx.globalAlpha = 1;
+}
+
+function frame() {
+  if (stopped) return;
+  const img = frames[i];
+  ctx.clearRect(0, 0, W, H);
+  if (img.complete && img.naturalWidth) ctx.drawImage(img, 0, 0, W, H);
+
+  // textos (con los "flips" de fase del original dentro del dibujo)
+  if (mode === 'stay') {
+    if (part === 'in' && i === 144) { part = 'stay'; showFirst = !showFirst; }
+    else if (part === 'stay' && i === 144) { showFirst = !showFirst; }
+  }
+  drawText();
+  drawLogo();
+
+  // avance de frame (port exacto del C++)
+  if (i === 144 && mode === 'stay') {
+    if (cancelled) {
+      if (part === 'stay') {
+        if (!showFirst) part = 'out';
+        i = 24;
+      } else i++;
+    } else i = 24;
+  } else i++;
+
+  if (i === FRAMES) {
+    if (mode === 'once') { stop(); return; }
+    if (mode === 'endless') {
+      i = 0;
+      if (cancelled) { stop(); return; }
+    } else { stop(); return; }   // stay sin cancel no deberia llegar aqui
+  }
+  timer = setTimeout(frame, FPS_MS);
+}
+
+function start() {
+  initAudio().then(() => { if (!soundPlayed) { playSound(); soundPlayed = true; } });
+  mode = document.getElementById('in_mode').value;
+  i = 0; part = 'in'; showFirst = true; cancelled = false; stopped = false; soundPlayed = false;
+  // el sonido original suena en el frame 0; lo disparamos ya (gesto del usuario)
+  playSound(); soundPlayed = true;
+  clearTimeout(timer);
+  frame();
+}
+
+function stop() {
+  stopped = true;
+  clearTimeout(timer);
+  ctx.clearRect(0, 0, W, H);
+}
+
+function click() {
+  if (stopped) return;
+  if (mode === 'stay') {
+    cancelled = true;             // termina el bucle y hace fade out
+  } else {
+    stop();
+  }
+}
+
+document.getElementById('btn_play').onclick = start;
+document.getElementById('btn_stop').onclick = stop;
+document.getElementById('stage').onclick = click;
+
+// parametros: ?name=..&score=..&desc=..&mode=once|stay|endless&logo=Logo001.png&play=1
+const q = new URLSearchParams(location.search);
+if (q.get('name')) document.getElementById('in_name').value = q.get('name');
+if (q.get('score')) document.getElementById('in_score').value = q.get('score');
+if (q.get('desc')) document.getElementById('in_desc').value = q.get('desc');
+if (q.get('mode')) document.getElementById('in_mode').value = q.get('mode');
+if (q.get('icon')) {
+  const img = new Image();
+  img.onload = () => { iconImg = img; };
+  img.src = q.get('icon');
+}
+if (q.get('play')) setTimeout(start, 300);
+</script>
+</body>
+</html>

@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "mods/game_icons.hpp"
+#include "mods/virtual_cas.hpp"
 
 namespace re_wor::mods {
 
@@ -57,6 +58,6 @@ std::map<std::string, std::filesystem::path> RegisterSongs(
     const std::vector<SongPackage>& songs, const std::map<std::string, std::filesystem::path>& base,
     const std::filesystem::path& cache, const std::filesystem::path& order_file,
     const std::function<void(size_t)>& before_write, const Log& log, const std::filesystem::path& icons = {},
-    const DecodePng& decode = {});
+    const DecodePng& decode = {}, const std::vector<VirtualCasCharacter>& characters = {});
 
 }  // namespace re_wor::mods

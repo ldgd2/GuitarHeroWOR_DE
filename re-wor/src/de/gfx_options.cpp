@@ -18,6 +18,7 @@
 #include "de/edfx.hpp"
 #include "de/frame_pacing.hpp"
 #include "de/visual_menu.hpp"
+#include "de/account_manager.hpp"
 #include "de/postfx_looks.hpp"
 #include "de/shader_packs.hpp"
 #include "de/qb_bridge.hpp"
@@ -376,6 +377,7 @@ void SyncGameMenu(uint8_t* base) {
   static int tick = 0;
   if (!base || !qb_bridge::ScriptsLoaded()) return;
   visual::Tick(base);     // Options > Visual (qb/options_visual.q)
+  accounts::Tick(base);   // Cuentas locales PC (qb/z_accounts.q)
   shader_packs::Tick(base);   // Options > Graphics > Visual Style (mods/shaders)
   postfx::Tick(base);         // filtros que piden las canciones con los scripts TOD_Proxim_Apply_* (mods/postfx)
   controls::Tick(base);   // Options > Controls (qb/controls.q): cada frame, para que el menu responda al momento

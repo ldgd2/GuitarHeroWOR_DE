@@ -527,6 +527,30 @@ void LoadScriptFolder(PPCContext& ctx, uint8_t* base) {
     auto extra = list_qb(mod.path / "qb");
     std::erase_if(extra, [&](const fs::path& p) { return !mod.Uses("qb/" + p.filename().string()); });
     if (extra.empty()) continue;
+    // Guardia anti-bloqueo: si un tema de UI envuelve el menu principal pero le falta frontend__indice.qb.xen,
+    // omitir su script *_ui.qb.xen para evitar que el jugador quede atrapado en una pantalla sin opciones ni control.
+    const bool has_fe_index = std::any_of(extra.begin(), extra.end(), [](const fs::path& p) {
+      return p.filename().string() == "frontend__indice.qb.xen";
+    });
+    if (!has_fe_index) {
+      std::erase_if(extra, [&](const fs::path& p) {
+        const std::string fn = p.filename().string();
+        if (fn.size() <= 10 || fn.substr(fn.size() - 10) != "_ui.qb.xen") return false;
+        std::ifstream f(p, std::ios::binary);
+        std::vector<uint8_t> d((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+        const auto hooks = FileHooks(d, fn.substr(0, fn.find('.')));
+        const bool hooks_main = std::find(hooks.begin(), hooks.end(), "create_main_menu_elements") != hooks.end();
+        if (hooks_main) {
+          const std::string warn = "[scripts] ADVERTENCIA: al tema " + mod.folder +
+                                   " le falta qb/frontend__indice.qb.xen; se omite " + fn +
+                                   " para mantener el menu nativo de WoR";
+          TRACE(warn);
+          AddLog(warn, false);
+          return true;
+        }
+        return false;
+      });
+    }
     TRACE("[scripts] " << extra.size() << " archivo(s) del mod " << mod.folder);
     files.insert(files.end(), extra.begin(), extra.end());
   }

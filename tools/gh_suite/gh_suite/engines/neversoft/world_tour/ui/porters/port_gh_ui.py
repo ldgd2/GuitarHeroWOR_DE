@@ -30,7 +30,7 @@ import piezas  # noqa: E402
 from juego import FNT, IMG, KINDS, Juego, fichas, reconoce  # noqa: E402
 from port_ghwt_ui import ROOT, WOR_DATA, load_keys  # noqa: E402
 
-TEMAS = WOR_DATA / "pak" / "mods" / "ui"
+TEMAS = ROOT / "re-wor" / "mods" / "ui"
 
 
 def inventario(t: piezas.Taller, estado: dict[str, str]) -> str:

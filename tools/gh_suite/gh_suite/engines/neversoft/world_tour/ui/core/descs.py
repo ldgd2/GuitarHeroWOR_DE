@@ -474,7 +474,7 @@ def resultados(d: dict[str, Desc]) -> None:
                            rgba=STAT_GREY)
     t.at("band_name").set(just=(0, 0), pos=(252, 210), dims=(520, 28), internal_just=(0, 0), font=F_DLG, rgba=ORANGE)
     r.hide("star")
-    r.add(sprite("wt_leather", "wt_res_leather", (680, 320), (-260, -30), 1.0))
+    r.add(sprite("wt_leather", "wt_res_leather", (680, 320), (-260, -30), 0.5))
     c = suelto(r.at("center column"))
     puntos(c.at("points_frame"), (380, 312))
     for n, f in (("band_streak", "SCORE_STREAK"), ("band_multiplier", "notes_hit")):
@@ -517,10 +517,12 @@ def textos(n: Node, rgba, font: str = F_DLG, skip: tuple[str, ...] = ()) -> None
 
 def marcadores(r: Node, row: Node) -> None:
     """player_records: igual en la sala y en las estadisticas."""
-    r.at("background").set(texture="White", rgba=[0, 0, 0, 160])
+    r.at("background").set(texture="White", rgba=[0, 0, 0, 160], z_priority=0.1)
     r.at("backgrounds").gone()
     r.hide("scroll/dialog_bord_scroll")
-    r.add(sprite("wt_leather", "wt_bio_bg", (1060, 560), (0, 20), 1.5))
+    r.add(sprite("wt_leather", "wt_bio_bg", (1060, 560), (0, 20), 0.5))
+    r.at("scroll").set(z_priority=5.0)
+    r.at("data_container").set(z_priority=5.0)
     r.at("data_container/headline").set(font=F_DLG, rgba=STAT_GREY)
     r.at("data_container/gamertag").set(font=F_DLG, rgba=ORANGE)
     row.at("column_L").set(font=F_DLG, rgba=ORANGE)
@@ -536,8 +538,8 @@ def estadisticas(d: dict[str, Desc], im: str = "wt_det") -> None:
     r = d["song_summary_details_gh5"].root
     r.at("paper_bg").set(texture="White", rgba=[0, 0, 0, 160])
     r.hide("frame_big", "final_scroll_bkgd_wgt", "stats_darken")
-    r.add(sprite("wt_leather", im + "_leather", (1440, 620), (12, 44), 1.5))
-    r.add(sprite("wt_title", im + "_title", (1024, 160), (0, -268), 2.0))
+    r.add(sprite("wt_leather", im + "_leather", (1440, 620), (12, 44), 0.5))
+    r.add(sprite("wt_title", im + "_title", (1024, 160), (0, -268), 0.6))
     h = r.at("band_header_container")
     h.at("title/title").set(font=F_TITLE, rgba=STAT_GREY, pos=(-104, -379), dims=(552, 52))
     r.at("song_title").set(font=F_DLG, rgba=ORANGE)
